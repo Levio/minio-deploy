@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { AppConfig, EnvironmentConfig } from "../types/config";
+import { AppConfig, EnvironmentConfig, NexusConfig } from "../types/config";
 import { invoke } from "@tauri-apps/api/core";
 
 interface ConfigStore {
@@ -10,6 +10,10 @@ interface ConfigStore {
 
   testMinioConnection: (env: EnvironmentConfig) => Promise<boolean>;
   testMinioPrefix: (env: EnvironmentConfig, prefix: string) => Promise<string>;
+  /** 测试 Nexus 连接（/service/rest/v1/status），成功/失败均返回可读信息 */
+  testNexusConnection: (nexus: NexusConfig) => Promise<string>;
+  /** 保存 Nexus 配置（密码由后端 ConfigService AES-GCM 加密落盘） */
+  saveNexusConfig: (nexus: NexusConfig) => Promise<void>;
   loadConfig: () => Promise<void>;
   saveConfig: (config: AppConfig) => Promise<void>;
   addEnvironment: (env: EnvironmentConfig) => Promise<void>;
@@ -39,6 +43,29 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
       return await invoke<string>("test_minio_prefix", { env, prefix });
     } catch (error) {
       set({ error: String(error) });
+      throw error;
+    }
+  },
+  testNexusConnection: async (nexus: NexusConfig) => {
+    try {
+      return await invoke<string>("test_nexus_connection", { nexus });
+    } catch (error) {
+      set({ error: String(error) });
+      throw error;
+    }
+  },
+  saveNexusConfig: async (nexus: NexusConfig) => {
+    set({ loading: true, error: null });
+    try {
+      let config = get().config;
+      if (!config) {
+        config = await invoke<AppConfig>("get_config");
+      }
+      const nextConfig: AppConfig = { ...config, nexus };
+      await invoke("save_config", { config: nextConfig });
+      set({ config: nextConfig, loading: false });
+    } catch (error) {
+      set({ error: String(error), loading: false });
       throw error;
     }
   },

@@ -8,6 +8,7 @@ pub enum DeployAction {
     Rollback, // 回滚
     Copy,     // 复制
     Delete,   // 删除
+    Nexus,    // 从 Nexus 选取版本部署
 }
 
 /// 部署版本信息
@@ -41,4 +42,23 @@ pub struct ManifestVersionField {
     pub hash: String,
     #[serde(rename = "changeLog")]
     pub change_log: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deploy_action_nexus() {
+        let json = serde_json::to_string(&DeployAction::Nexus).unwrap();
+        assert_eq!(json, "\"Nexus\"");
+        assert_eq!(json.len(), 7, "应为双引号包裹的 Nexus（共 7 个字符）");
+    }
+
+    #[test]
+    fn deploy_action_nexus_round_trips() {
+        let json = serde_json::to_string(&DeployAction::Nexus).unwrap();
+        let parsed: DeployAction = serde_json::from_str(&json).unwrap();
+        assert!(matches!(parsed, DeployAction::Nexus));
+    }
 }

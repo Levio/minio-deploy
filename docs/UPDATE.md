@@ -3,6 +3,9 @@
 本项目用 Tauri 官方 updater 插件做自动更新，更新包托管在 **GitHub Releases**（公开仓库
 `Levio/minio-deploy`）。客户端不需要任何 token。
 
+> 本文只涉及**应用自身**的自动更新；业务功能包（如 `aseit-magnet-usekit`）从公司 Nexus
+> 选取版本并部署/升级的流程，见 [NEXUS.md](./NEXUS.md)。
+
 ## 工作原理
 
 ```

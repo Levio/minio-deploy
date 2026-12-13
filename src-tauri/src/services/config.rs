@@ -24,6 +24,14 @@ impl ConfigService {
             .app_data_dir()
             .map_err(|e| e.to_string())?;
 
+        Self::from_dir(app_dir)
+    }
+
+    /// 从指定目录加载/创建配置服务。
+    ///
+    /// 与 `new` 共用同一套 AES-GCM 密钥/Nonce 与落盘逻辑，便于单测在临时目录中
+    /// 验证凭据只以密文落盘（无需构造 Tauri AppHandle）。
+    pub fn from_dir(app_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
 
         let config_path = app_dir.join("config.json");
@@ -124,6 +132,13 @@ impl ConfigService {
             env.minio.prefix = normalize_prefix(&env.minio.prefix);
         }
 
+        // Nexus 密码与 MinIO 密钥一样，落盘时使用 AES-GCM 加密；匿名留空则保持空字符串
+        if let Some(nexus) = config.nexus.as_mut() {
+            if !nexus.password.is_empty() {
+                nexus.password = self.decrypt(&nexus.password)?;
+            }
+        }
+
         Ok(config)
     }
 
@@ -132,6 +147,13 @@ impl ConfigService {
         for (_, env) in config.environments.iter_mut() {
             env.minio.prefix = normalize_prefix(&env.minio.prefix);
             env.minio.secret_key = self.encrypt(&env.minio.secret_key)?;
+        }
+
+        // Nexus 密码加密存储；留空表示匿名访问，不生成密文
+        if let Some(nexus) = config.nexus.as_mut() {
+            if !nexus.password.is_empty() {
+                nexus.password = self.encrypt(&nexus.password)?;
+            }
         }
 
         let content = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
@@ -171,5 +193,65 @@ impl ConfigService {
             valid: errors.is_empty(),
             errors,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::config::NexusConfig;
+    use tempfile::tempdir;
+
+    fn sample_nexus(password: &str) -> NexusConfig {
+        NexusConfig {
+            base_url: "https://nexus.xxx.cn".to_string(),
+            repository: "aseit-magnet-usekit".to_string(),
+            path_prefix: "com/aseit".to_string(),
+            username: "jenkins".to_string(),
+            password: password.to_string(),
+        }
+    }
+
+    #[test]
+    fn nexus_credentials_encrypted_at_rest() {
+        let dir = tempdir().unwrap();
+        let service = ConfigService::from_dir(dir.path().to_path_buf()).unwrap();
+
+        let mut config = AppConfig::default();
+        config.nexus = Some(sample_nexus("s3cret"));
+        service.save_config(config).unwrap();
+
+        // 直接读取落盘原文：密码必须是 AES-GCM 密文，不能出现明文
+        let raw = fs::read_to_string(dir.path().join("config.json")).unwrap();
+        assert!(
+            !raw.contains("s3cret"),
+            "Nexus 密码不允许明文落盘，实际内容: {}",
+            raw
+        );
+        assert!(raw.contains("\"nexus\""), "配置应包含 nexus 节: {}", raw);
+
+        // 往返读取应能解密还原明文
+        let loaded = service.load_config().unwrap();
+        let nexus = loaded.nexus.expect("加载后应存在 nexus 配置");
+        assert_eq!(nexus.password, "s3cret");
+        assert_eq!(nexus.base_url, "https://nexus.xxx.cn");
+        assert_eq!(nexus.repository, "aseit-magnet-usekit");
+    }
+
+    #[test]
+    fn nexus_anonymous_password_stays_empty() {
+        let dir = tempdir().unwrap();
+        let service = ConfigService::from_dir(dir.path().to_path_buf()).unwrap();
+
+        // 匿名访问：空密码不加密、不报错，落盘仍为空字符串
+        let mut config = AppConfig::default();
+        config.nexus = Some(sample_nexus(""));
+        service.save_config(config).unwrap();
+
+        let raw = fs::read_to_string(dir.path().join("config.json")).unwrap();
+        assert!(raw.contains("\"password\": \"\""), "匿名密码应为空串: {}", raw);
+
+        let loaded = service.load_config().unwrap();
+        assert_eq!(loaded.nexus.unwrap().password, "");
     }
 }

@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { useConfigStore } from "../../store/configStore";
 import "./index.css";
 
-import { Button, Empty, Skeleton } from "antd";
+import { Button, Empty, Modal, Skeleton, Tag } from "antd";
 import { PlusCircleOutlined } from "@ant-design/icons";
 import EnvironmentView from "@/components/Environment/EnvironmentView";
+import NexusConfigForm, {
+  isNexusConfigured,
+} from "@/components/Nexus/NexusConfigForm";
 import { openEnvConfigWindow } from "@/utils/environment/window";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -14,6 +17,7 @@ import UpdateChecker from "@/components/Update/UpdateChecker";
 const Environments = () => {
   const { config, loadConfig, loading } = useConfigStore();
   const [pkgManagerOpen, setPkgManagerOpen] = useState(false);
+  const [nexusConfigOpen, setNexusConfigOpen] = useState(false);
   useEffect(() => {
     loadConfig();
     let unListen: UnlistenFn;
@@ -33,7 +37,7 @@ const Environments = () => {
   };
   return (
     <section className="flex flex-col gap-4 w-full h-full overflow-hidden">
-      <header className=" p-4 mb-0 pb-0">
+      <header className=" p-4 mb-0 pb-0 flex items-center gap-2">
         <Button
           color="cyan"
           variant="solid"
@@ -41,6 +45,16 @@ const Environments = () => {
         >
           配置功能包列表
         </Button>
+        <Button
+          color="cyan"
+          variant="solid"
+          onClick={() => setNexusConfigOpen(true)}
+        >
+          Nexus 配置
+        </Button>
+        <Tag color={isNexusConfigured(config?.nexus) ? "green" : "default"}>
+          {isNexusConfigured(config?.nexus) ? "Nexus 已配置" : "Nexus 未配置"}
+        </Tag>
       </header>
       <section className="env-body flex-1 w-full h-full flex flex-wrap items-start content-start justify-between gap-4 overflow-auto p-4 pt-0">
         {loading ? (
@@ -91,6 +105,20 @@ const Environments = () => {
       {pkgManagerOpen && (
         <PkgManager onClose={() => setPkgManagerOpen(false)} />
       )}
+      <Modal
+        open={nexusConfigOpen}
+        title="Nexus 配置"
+        footer={null}
+        width={620}
+        destroyOnHidden
+        onCancel={() => setNexusConfigOpen(false)}
+      >
+        <NexusConfigForm
+          initialValues={config?.nexus}
+          onCancel={() => setNexusConfigOpen(false)}
+          onSuccess={() => setNexusConfigOpen(false)}
+        />
+      </Modal>
     </section>
   );
 };

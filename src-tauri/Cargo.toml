@@ -30,6 +30,8 @@ rust-s3 = "0.37.0"
 tokio = { version = "1", features = ["full"] }
 walkdir = "2.5.0"
 zip = "0.6.6"
+tar = "0.4"
+flate2 = "1.1"
 log = "0.4.28"
 env_logger = "0.11.8"
 sha2 = "0.10"
@@ -37,6 +39,7 @@ tempfile = "3.23.0"
 tauri-plugin-dialog = "2.4.1"
 mime_guess = "2.0.5"
 futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 

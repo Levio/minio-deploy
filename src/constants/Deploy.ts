@@ -5,4 +5,5 @@ export const DeployActionMap: Record<DeployAction, string> = {
   Rollback: "回滚",
   Copy: "迁移",
   Delete: "卸载",
+  Nexus: "Nexus",
 };

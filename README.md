@@ -50,7 +50,8 @@ src-tauri/src/
 
 2. **部署模块**
 
-   - 文件上传管理
+   - 文件上传管理（本地文件夹 / ZIP）
+   - 从 Nexus 选取 Jenkins 已发布版本部署
    - 版本控制
    - 部署日志记录
    - ZIP 包管理
@@ -111,6 +112,72 @@ src-tauri/src/
    - 错误日志记录
    - 警告提示
 
+## 从 Nexus 选取版本部署
+
+除本地上传文件夹 / ZIP 外，工具支持直接从公司 Nexus 取 Jenkins 打包的制品部署，
+无需先手工下载。完整说明见 [docs/NEXUS.md](docs/NEXUS.md)。
+
+### 配置 Nexus
+
+环境列表页右上角「Nexus 配置」按钮打开配置弹窗（页面顶部有「Nexus 已配置 /
+Nexus 未配置」状态标签），字段如下：
+
+- **Nexus 地址**：如 `https://nexus.xxx.cn`（不要带 `/service/rest` 等接口路径）
+- **仓库名**：如 `aseit-magnet-usekit`
+- **路径前缀**：可选，如 `com/aseit`，用于缩小搜索范围
+- **用户名 / 密码**：可选，留空即匿名访问；密码由 `ConfigService` 以 AES-GCM 加密存储
+
+弹窗内「测试连接」会调用 `/service/rest/v1/status` 并返回明确结果，例如
+`Nexus 连接成功（HTTP 200）`；失败时提示包含 HTTP 状态码（如
+`Nexus 连接失败: HTTP 404 ...`）。
+
+### 选取版本并部署
+
+1. 在环境列表页对目标环境点击「升级功能包」，打开上传抽屉。
+2. 点击抽屉内的「从 Nexus 选择版本」（未配置 Nexus 时提示「请先配置 Nexus」）。
+3. 关键词默认填当前功能包 key（可修改），支持搜索 / 刷新；列表展示文件名、相对路径、
+   大小、更新时间，按更新时间倒序。
+4. 选中一条资产后确认：包名为当前功能包，版本默认取资产末级目录（样例为 `45`，可改），
+   描述可选。
+5. 确认后自动完成：下载到临时目录 → 解压（`.tar` / `.tar.gz` / `.tgz` / `.zip`）→
+   上传解压目录到 `static` 桶并写 zip 到 `zip` 桶 → 写入版本记录与最新版本。
+6. 部署来源记为 **Nexus**（`DeployAction::Nexus`，版本表格 Tag 显示「Nexus」）。
+
+下载 / 解压 / 上传失败时会恢复按钮状态并提示具体原因（错误信息包含 HTTP 状态或失败原因，
+不 panic）。搜索接口为 `/service/rest/v1/search/assets?repository=<repo>`，跟随
+`continuationToken` 分页，单页请求超时 15 秒、最多 20 页；Nexus 相关逻辑全部是
+Tauri command，不引入新的后端服务。
+
+### 搜索匹配规则
+
+关键词过滤**不区分大小写**，并**忽略 `-`、`_`、`.`、空格等分隔符**后再做子串匹配，
+两个方向都成立（前端本地过滤与 Rust 侧过滤函数规则一致）：
+
+| 查询 | 命中路径 / 文本 | 原因 |
+| --- | --- | --- |
+| `abc-d` | `com/aseit/abcd/1/x.zip` | 归一化为 `abcd`，子串匹配 |
+| `abcd` | `com/aseit/abc-d/1/x.zip` | 双向：查询与路径都归一化 |
+| `aseitMAGNET` | `aseit-magnet-usekit-dev-1.0.0` | 同时忽略大小写与 `-` |
+| `not-exist` | （无） | 不相关查询返回空列表 |
+
+关键词默认填当前功能包 key，可在搜索框手动修改；修改后立即按同一规则过滤已加载的
+制品（无需重新请求 Nexus），清空关键词表示只按路径前缀展示。搜索时先按仓库（及路径
+前缀）分页取回制品，再由前端与后端同一套归一化规则在本地过滤；刻意不把关键词作为
+Nexus 的 `q` 参数，以免 Nexus 全文检索的分词规则破坏上述匹配语义。
+
+### tar 制品路径示例
+
+Nexus 上的典型 Jenkins 制品地址：
+
+```text
+https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar
+```
+
+对应关系：仓库名为 `aseit-magnet-usekit`，路径前缀为 `com/aseit`，资产相对路径为
+`com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar`，
+文件名为 `aseit-magnet-usekit-dev-1.0.0-45.tar`，版本取末级目录 `45`。这条样例路径
+能被「从 Nexus 选择版本」列表正确列出并选中。
+
 ## 开发指南
 
 ### 环境要求
@@ -147,3 +214,4 @@ git push origin v0.1.6
 
 - CI 与仓库 Secrets 说明：[docs/CI.md](docs/CI.md)
 - 更新机制与排错：[docs/UPDATE.md](docs/UPDATE.md)
+- Nexus 配置与使用说明：[docs/NEXUS.md](docs/NEXUS.md)

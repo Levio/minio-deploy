@@ -86,7 +86,12 @@ const MinioView = () => {
       dataIndex: "action",
       width: 80,
       render(val) {
-        return <Tag color="blue">{DeployActionMap[val as DeployAction]}</Tag>;
+        const action = val as DeployAction;
+        return (
+          <Tag color={action === "Nexus" ? "green" : "blue"}>
+            {DeployActionMap[action]}
+          </Tag>
+        );
       },
     },
     {

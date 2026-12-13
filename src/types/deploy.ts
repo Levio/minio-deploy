@@ -9,7 +9,12 @@ export interface DeployVersion {
   description?: string;
 }
 
-export type DeployAction = "Upload" | "Rollback" | "Copy" | "Delete";
+export type DeployAction =
+  | "Upload"
+  | "Rollback"
+  | "Copy"
+  | "Delete"
+  | "Nexus";
 export type DeployStatus = "Pending" | "Processing" | "Success" | "Failed";
 
 export interface EnvironmentVersions {

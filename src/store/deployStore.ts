@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { DeployVersion, EnvironmentVersions } from "@/types/deploy";
+import type { NexusConfig } from "@/types/config";
+import type { DeployNexusAssetParams, NexusAsset } from "@/types/nexus";
 
 interface DeployStore {
   loading: boolean;
@@ -23,6 +25,15 @@ interface DeployStore {
     version?: string,
     description?: string
   ) => Promise<DeployVersion | null>;
+
+  // 搜索 Nexus 制品（关键词默认由调用方填当前功能包 key）
+  searchNexusAssets: (
+    keyword?: string,
+    nexus?: NexusConfig
+  ) => Promise<NexusAsset[]>;
+
+  // 从 Nexus 下载指定版本 → 解压 → 复用上传链路部署
+  deployNexusAsset: (params: DeployNexusAssetParams) => Promise<DeployVersion>;
 
   // 获取环境版本
   getEnvironmentVersions: (envId: string) => Promise<EnvironmentVersions>;
@@ -182,6 +193,58 @@ export const useDeployStore = create<DeployStore>((set) => ({
 
       set({ loading: false });
     } catch (error) {
+      set({ error: String(error), loading: false });
+      console.error(error);
+      throw error;
+    }
+  },
+
+  searchNexusAssets: async (keyword, nexus) => {
+    set({ loading: true, error: null });
+    try {
+      // 只传递真正有值的可选参数，避免依赖 undefined 的序列化行为
+      const args: Record<string, unknown> = {};
+      const trimmedKeyword = keyword?.trim();
+      if (trimmedKeyword) {
+        args.keyword = trimmedKeyword;
+      }
+      if (nexus) {
+        args.nexus = nexus;
+      }
+      const result = await invoke<NexusAsset[]>("search_nexus_assets", args);
+      set({ loading: false, error: null });
+      return result;
+    } catch (error) {
+      set({ error: String(error), loading: false });
+      console.error(error);
+      throw error;
+    }
+  },
+
+  deployNexusAsset: async ({
+    envId,
+    packageName,
+    assetPath,
+    version,
+    description,
+    downloadUrl,
+    nexus,
+  }) => {
+    set({ loading: true, error: null });
+    try {
+      // 可选参数为空时不传，后端按「从资产路径解析版本 / 匿名或缺省配置」处理
+      const args: Record<string, unknown> = { envId, packageName };
+      if (assetPath) args.assetPath = assetPath;
+      if (version) args.version = version;
+      if (description) args.description = description;
+      if (downloadUrl) args.downloadUrl = downloadUrl;
+      if (nexus) args.nexus = nexus;
+
+      const result = await invoke<DeployVersion>("deploy_nexus_asset", args);
+      set({ loading: false, error: null });
+      return result;
+    } catch (error) {
+      // 失败时恢复按钮状态由调用方在 finally 中处理，这里只记录可读错误
       set({ error: String(error), loading: false });
       console.error(error);
       throw error;

@@ -23,6 +23,21 @@ export interface Pkg {
   name: string;
   name_cn: string;
 }
+
+/** Nexus 配置：用于从 Nexus 选取 Jenkins 已发布的版本 */
+export interface NexusConfig {
+  /** Nexus 地址，如 https://nexus.xxx.cn */
+  base_url: string;
+  /** 仓库名，如 aseit-magnet-usekit */
+  repository: string;
+  /** 可选路径前缀，如 com/aseit */
+  path_prefix: string;
+  /** 可选用户名，留空表示匿名 */
+  username: string;
+  /** 可选密码，留空表示匿名；后端落盘时 AES-GCM 加密 */
+  password: string;
+}
+
 export interface AppConfig {
   version?: string;
   environments: Record<string, EnvironmentConfig>;
@@ -30,6 +45,7 @@ export interface AppConfig {
   auto_backup?: boolean;
   log_level?: string;
   pkgs: Pkg[];
+  nexus?: NexusConfig;
 }
 
 export interface ValidationResult {

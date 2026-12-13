@@ -34,3 +34,4 @@ dist-ssr
 /release/
 # CI 构建前生成的临时签名私钥
 /.ci/
+.agent-brain/
