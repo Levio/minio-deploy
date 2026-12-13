@@ -1,0 +1,8 @@
+.env-body .ant-card-body {
+  padding: 16px;
+  min-height: 135px;
+  /* height: 96%; */
+}
+.env-body .ant-card-meta-avatar {
+  padding-top: 8px;
+}

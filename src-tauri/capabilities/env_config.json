@@ -1,0 +1,11 @@
+{
+  "identifier": "env_config",
+  "description": "允许 env_config 窗口监听事件",
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-emit-to",
+    "core:event:allow-emit",
+    "core:window:allow-close"
+  ],
+  "windows": ["env_config"]
+}

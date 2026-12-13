@@ -1,0 +1,12 @@
+.ant-switch.ant-switch-checked {
+  background-color: #31353a;
+}
+
+.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) {
+  background-color: #3a4046;
+}
+
+.ant-radio-wrapper .ant-radio-checked .ant-radio-inner {
+  border-color: #31353a;
+  background-color: #31353a;
+}
