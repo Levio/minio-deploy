@@ -32,7 +32,8 @@ GitHub Actions ──> 构建 Windows + macOS ──> minisign 签名 ──> �
 | 平台 | key | 资产 |
 |---|---|---|
 | Windows x64 | `windows-x86_64` | `fontend-deploy_<版本>_x64-setup.exe` |
-| macOS Apple Silicon | `darwin-aarch64` | `fontend-deploy.app.tar.gz` |
+| macOS Apple Silicon | `darwin-aarch64` | `fontend-deploy.app.tar.gz`（更新包）；首次安装另发 `.dmg` |
+| Linux x86_64 | `linux-x86_64`（deb 有 `.sig` 时） | `fontend-deploy_<版本>_amd64.deb` |
 
 > 目前只支持 Apple Silicon（arm64）的 macOS。Intel Mac 需要额外加一个 `macos-13`
 > 构建 job 和 `darwin-x86_64` 条目。

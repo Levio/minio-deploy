@@ -42,6 +42,10 @@ for (const dirName of dirs) {
   const metaPath = path.join(releaseDir, dirName, 'artifact.json')
   if (!existsSync(metaPath)) continue
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'))
+  if (meta.updater === false) {
+    console.log(`  跳过（手动安装资产，不进入 updater 清单）: ${dirName}`)
+    continue
+  }
   const target = PLATFORM_TARGETS[meta.platform]
   if (!target) fail(`未知平台 ${meta.platform}（目录 ${dirName}）`)
   if (meta.version !== version) {

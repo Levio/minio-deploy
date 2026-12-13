@@ -60,6 +60,7 @@ export const PLATFORM_TARGETS = {
   'windows-x86_64': 'windows-x86_64',
   'darwin-aarch64': 'darwin-aarch64',
   'darwin-x86_64': 'darwin-x86_64',
+  'linux-x86_64': 'linux-x86_64',
 }
 
 /** 各平台构建产物相对 src-tauri 的目录与文件名规则。 */
@@ -72,10 +73,28 @@ export const PLATFORM_ARTIFACTS = {
     bundleDir: 'release/bundle/macos',
     tripleBundleDir: 'aarch64-apple-darwin/release/bundle/macos',
     match: (name) => name.endsWith('.app.tar.gz'),
+    // 首次安装用的 DMG（自动更新仍然走上面 app.tar.gz，dmg 不参与 updater）
+    extra: {
+      bundleDir: 'release/bundle/dmg',
+      tripleBundleDir: 'aarch64-apple-darwin/release/bundle/dmg',
+      match: (name) => name.endsWith('.dmg'),
+    },
   },
   'darwin-x86_64': {
     bundleDir: 'release/bundle/macos',
     tripleBundleDir: 'x86_64-apple-darwin/release/bundle/macos',
     match: (name) => name.endsWith('.app.tar.gz'),
+    extra: {
+      bundleDir: 'release/bundle/dmg',
+      tripleBundleDir: 'x86_64-apple-darwin/release/bundle/dmg',
+      match: (name) => name.endsWith('.dmg'),
+    },
+  },
+  'linux-x86_64': {
+    bundleDir: 'release/bundle/deb',
+    match: (name) => name.endsWith('.deb'),
+    // deb 的自动更新依赖 pkexec/sudo 安装；Tauri 生成 .sig 就进 updater 清单，
+    // 没生成就只作为手动安装包发布。
+    signature: 'optional',
   },
 }

@@ -1,6 +1,6 @@
-# GitHub Actions 自动发版（Windows + macOS）
+# GitHub Actions 自动发版（Windows + macOS + Linux）
 
-推一个 tag，GitHub Actions 在托管 runner 上自动打 Windows 和 macOS 包，签名后发布到
+推一个 tag，GitHub Actions 在托管 runner 上自动打 Windows、macOS 和 Linux 包，签名后发布到
 GitHub Release。整个链路不需要自建 runner、不需要更新 token。
 
 ```
@@ -11,11 +11,16 @@ push tag v0.1.6
       │     → fontend-deploy_0.1.6_x64-setup.exe + .sig
       │
       ├── build-macos-arm64 (macos-latest, Apple Silicon)
-      │     pnpm tauri build --bundles app
-      │     → fontend-deploy.app.tar.gz + .sig
+      │     pnpm tauri build --bundles app,dmg
+      │     → fontend-deploy.app.tar.gz + .sig（自动更新用）
+      │     → fontend-deploy_<版本>_aarch64.dmg（首次安装用）
+      │
+      ├── build-linux-x64 (ubuntu-latest)
+      │     pnpm tauri build --bundles deb
+      │     → fontend-deploy_<版本>_amd64.deb（有 .sig 时也支持自动更新）
       │
       └── publish (ubuntu-latest)
-            合并两个平台的签名 → latest.json（URL 指向 Release 资产）
+            合并各平台签名 → latest.json（URL 指向 Release 资产）
             创建 draft Release → 上传安装包 → 上传 latest.json → 正式发布
 ```
 
@@ -81,9 +86,11 @@ Artifacts 里（不会创建 Release，因为 `publish` 只在 tag 上运行）�
 
 ```
 https://github.com/Levio/minio-deploy/releases/tag/v0.1.6
-├── fontend-deploy_0.1.6_x64-setup.exe     # Windows 安装包
-├── fontend-deploy.app.tar.gz               # macOS 更新包 / 手动安装包
-└── latest.json                             # updater 清单（同时含两个平台）
+├── fontend-deploy_0.1.6_x64-setup.exe      # Windows 安装包
+├── fontend-deploy_0.1.6_aarch64.dmg        # macOS 首次安装（双击挂载，拖进 Applications）
+├── fontend-deploy.app.tar.gz               # macOS 自动更新包（updater 用，勿手动改名）
+├── fontend-deploy_0.1.6_amd64.deb          # Linux 安装包（Debian/Ubuntu）
+└── latest.json                             # updater 清单（Windows/macOS；Linux 有签名时也含）
 ```
 
 - 清单固定地址：`https://github.com/Levio/minio-deploy/releases/latest/download/latest.json`
@@ -112,7 +119,10 @@ https://github.com/Levio/minio-deploy/releases/tag/v0.1.6
 
 ## 五、macOS 安装与 Gatekeeper
 
-CI 产出的是 `.app.tar.gz`（这同时是 mac 自动更新的格式），手工安装：
+首次安装用 **DMG**：下载 `fontend-deploy_<版本>_aarch64.dmg`，双击挂载，把 App 拖进
+`Applications`，然后推出磁盘映像即可。
+
+`.app.tar.gz` 是自动更新用的格式（updater 下载后替换 `.app`），不要手动改名；需要命令行安装时：
 
 ```bash
 tar -xzf fontend-deploy.app.tar.gz
@@ -129,7 +139,21 @@ open /Applications/fontend-deploy.app
 `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_SIGNING_IDENTITY` /
 `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`，Tauri 会自动签名并 notarize）。
 
-## 六、常见问题
+## 六、Linux 安装（deb）
+
+Tauri 的 deb 会自动声明依赖（webkit2gtk、gtk3 等），安装时 apt 会一并处理：
+
+```bash
+sudo apt install ./fontend-deploy_0.1.8_amd64.deb
+fontend-deploy
+```
+
+- 适用于 Debian / Ubuntu 等 apt 系发行版；RPM 系需要另外加 `--bundles rpm`；
+- 如果 CI 为 deb 生成了 `.sig`，`latest.json` 会带上 `linux-x86_64` 条目，App 内的
+  「检查更新」会调用 `pkexec dpkg -i`（弹一次系统密码框）完成升级；
+- 没有 `.sig` 时 deb 只作为手动安装包发布，App 内不会提示 Linux 更新。
+
+## 七、常见问题
 
 | 现象 | 原因与处理 |
 |---|---|
@@ -139,17 +163,19 @@ open /Applications/fontend-deploy.app
 | `私钥与 pubkey 不匹配` | 换过密钥但 Secrets / `tauri.conf.json` 没同步；换钥匙流程见 UPDATE.md |
 | Release 建好了但客户端检查不到 | Release 还是 draft、或 `latest.json` 没上传成功；`publish` job 里看日志 |
 | 客户端更新报网络错误 | 机器访问不到 `github.com`（公司网络/代理）；App 使用系统代理 |
+| Linux 构建缺 `webkit2gtk` | job 里已经装了 `libwebkit2gtk-4.1-dev` 等依赖；换 Ubuntu 版本时按 Tauri 官方 prerequisites 调整 |
+| Linux 上的 deb 更新失败 | deb 自更新需要 `pkexec`/`zenity`/`sudo` 提权；失败时手动 `sudo dpkg -i` 安装新包 |
 | 要支持 Intel Mac | 加一个 `runs-on: macos-13` 的 job（`--platform darwin-x86_64`），并把它加进 `publish` 的 `needs` 和 `make-latest-json.mjs` 的必填平台 |
 | 想改成私有仓库 | 更新下载会需要鉴权：要改 `update.rs` 发 `Authorization: Bearer <token>` 并内嵌只读 token，或另建公开的 releases 仓库 |
 
-## 七、脚本说明
+## 八、脚本说明
 
 | 文件 | 作用 |
 |---|---|
 | `scripts/ci/verify-release.mjs` | 版本号三处一致、tag 匹配、更新配置齐全、文件无 BOM |
 | `scripts/ci/prepare-signing-key.mjs` | 把 Secrets 里的私钥规范化成 `.ci/tauri.key`（兼容 `.key` / `.key.b64` / 原始文本，拒绝公钥） |
 | `scripts/ci/build.mjs` | 包装 `pnpm tauri build`，失败或私钥/pubkey 不匹配时让 job 失败 |
-| `scripts/ci/collect-artifacts.mjs` | 按 `.sig` 里的版本号挑选本次产物，校验后复制到 `release/<平台>/` |
+| `scripts/ci/collect-artifacts.mjs` | 按 `.sig` 里的版本号挑选本次产物，校验后复制到 `release/<平台>/`（macOS 额外收 DMG） |
 | `scripts/ci/make-latest-json.mjs` | 汇总两个平台，生成指向 Release 资产的 `latest.json` |
 | `scripts/ci/set-version.mjs` | 同步三处版本号（无 BOM，只改版本那一行） |
 

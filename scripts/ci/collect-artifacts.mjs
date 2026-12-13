@@ -60,13 +60,24 @@ if (candidates.length === 0) {
 // 而不是按文件名或修改时间猜。
 const matched = []
 for (const candidate of candidates.sort((a, b) => b.mtime - a.mtime)) {
-  if (!existsSync(candidate.sigPath)) continue
-  const sig = readSignature(candidate.sigPath)
-  if (sig.version !== version) continue
-  if (sig.file && sig.file !== candidate.name) {
-    console.warn(`⚠ ${candidate.name} 的签名文件名是 ${sig.file}，与文件名不一致（继续，但请留意）`)
+  if (spec.signature === false) {
+    matched.push({ ...candidate, signature: null })
+    continue
   }
-  matched.push({ ...candidate, signature: sig.raw })
+  if (existsSync(candidate.sigPath)) {
+    const sig = readSignature(candidate.sigPath)
+    if (sig.version !== version) continue
+    if (sig.file && sig.file !== candidate.name) {
+      console.warn(`⚠ ${candidate.name} 的签名文件名是 ${sig.file}，与文件名不一致（继续，但请留意）`)
+    }
+    matched.push({ ...candidate, signature: sig.raw })
+    continue
+  }
+  if (spec.signature === 'optional') {
+    console.warn(`⚠ ${candidate.name} 没有 .sig，按「手动安装资产」发布（不进入 updater 清单）`)
+    matched.push({ ...candidate, signature: null })
+    continue
+  }
 }
 
 if (matched.length === 0) {
@@ -86,20 +97,52 @@ if (matched.length > 1) {
 const chosen = matched[0]
 mkdirSync(outDir, { recursive: true })
 copyFileSync(chosen.file, path.join(outDir, chosen.name))
-copyFileSync(chosen.sigPath, path.join(outDir, `${chosen.name}.sig`))
+if (chosen.signature) copyFileSync(chosen.sigPath, path.join(outDir, `${chosen.name}.sig`))
+
+// macOS 首次安装用的 DMG 一并带走（不参与 updater，只作为 Release 的下载资产）
+const extras = collectExtras(spec, version)
+for (const extra of extras) {
+  copyFileSync(extra.file, path.join(outDir, extra.name))
+}
+if (spec.extra && extras.length === 0) {
+  fail(`没有找到版本 ${version} 的 ${platform} 额外产物（DMG）。确认构建命令带了 --bundles app,dmg。`)
+}
 
 const artifact = {
   platform: PLATFORM_TARGETS[platform],
   version,
   file: chosen.name,
   signature: chosen.signature,
+  // 没有签名 = 只能手动安装（例如 Tauri 没为 deb 产出 .sig）
+  updater: Boolean(chosen.signature),
   size: statSync(chosen.file).size,
   sha256: sha256(chosen.file),
+  extra: extras.map((extra) => extra.name),
 }
 writeFileSync(path.join(outDir, 'artifact.json'), `${JSON.stringify(artifact, null, 2)}\n`)
 
 console.log(`✔ ${platform}: ${chosen.name} (${formatSize(artifact.size)}), 版本 ${version} 已校验`)
+for (const extra of extras) console.log(`  附加产物: ${extra.name}`)
 console.log(`  输出目录: ${outDir}`)
+
+function collectExtras(spec, version) {
+  if (!spec.extra) return []
+  const dirs = [path.join(targetRoot, spec.extra.bundleDir)]
+  if (spec.extra.tripleBundleDir) {
+    dirs.push(path.join(targetRoot, spec.extra.tripleBundleDir))
+  }
+  const found = []
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue
+    for (const name of readdirSync(dir)) {
+      if (!spec.extra.match(name)) continue
+      if (!name.includes(`_${version}_`)) continue
+      const file = path.join(dir, name)
+      if (statSync(file).isFile()) found.push({ file, name })
+    }
+  }
+  return found
+}
 
 function sha256(file) {
   const hash = createHash('sha256')

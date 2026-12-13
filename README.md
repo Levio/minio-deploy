@@ -134,7 +134,7 @@ pnpm tauri build
 
 ## 发版
 
-推 tag 触发 GitHub Actions，自动构建 Windows NSIS 安装包与 macOS 包，签名后发布到
+推 tag 触发 GitHub Actions，自动构建 Windows、macOS、Linux 安装包，签名后发布到
 GitHub Release（App 启动时据此静默更新，公开仓库无需 token）：
 
 ```bash

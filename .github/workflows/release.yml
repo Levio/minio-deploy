@@ -109,7 +109,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.workspace }}/.ci/tauri.key
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: node scripts/ci/build.mjs --bundles app
+        run: node scripts/ci/build.mjs --bundles app,dmg
 
       - name: Collect artifacts
         run: node scripts/ci/collect-artifacts.mjs --platform darwin-aarch64 --out release/darwin-aarch64
@@ -120,8 +120,54 @@ jobs:
           path: release/darwin-aarch64/
           if-no-files-found: error
 
+  build-linux-x64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+
+      - name: Install dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Verify release config
+        run: node scripts/ci/verify-release.mjs
+
+      - name: Prepare signing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/ci/prepare-signing-key.mjs
+
+      - name: Build (deb)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.workspace }}/.ci/tauri.key
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/ci/build.mjs --bundles deb
+
+      - name: Collect artifacts
+        run: node scripts/ci/collect-artifacts.mjs --platform linux-x86_64 --out release/linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: release/linux-x86_64/
+          if-no-files-found: error
+
   publish:
-    needs: [build-windows-x64, build-macos-arm64]
+    needs: [build-windows-x64, build-macos-arm64, build-linux-x64]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -143,6 +189,11 @@ jobs:
           name: darwin-aarch64
           path: release/darwin-aarch64
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: release/linux-x86_64
+
       - name: Generate latest.json
         run: |
           NOTES="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | sed '/^$/d')"
@@ -161,7 +212,9 @@ jobs:
               --notes "${NOTES:-Release $GITHUB_REF_NAME}"
           gh release upload "$GITHUB_REF_NAME" --clobber \
             release/windows-x86_64/*-setup.exe \
-            release/darwin-aarch64/*.app.tar.gz
+            release/darwin-aarch64/*.app.tar.gz \
+            release/darwin-aarch64/*.dmg \
+            release/linux-x86_64/*.deb
 
       - name: Upload latest.json
         env:

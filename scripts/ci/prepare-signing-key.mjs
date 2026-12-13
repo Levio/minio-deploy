@@ -20,14 +20,27 @@ import { root, fail } from './lib.mjs'
 const rawKey = (process.env.TAURI_SIGNING_PRIVATE_KEY ?? '').trim()
 const password = (process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '').trim()
 
+// 只打印长度，不打印内容；Secret 没配或配错时日志里能一眼看出是哪个为空。
+console.log(`  私钥值长度=${rawKey.length}，密码长度=${password.length}`)
+
+if (!rawKey) {
+  fail(
+    '缺少 TAURI_SIGNING_PRIVATE_KEY。\n' +
+      '在 GitHub 仓库 Settings → Secrets and variables → Actions → Repository secrets 添加：\n' +
+      '  TAURI_SIGNING_PRIVATE_KEY = ~/.tauri/fontend-deploy.key 的文件内容（约 348 字符）\n' +
+      '注意要加在 Repository secrets 里；Environment secrets 只有在 workflow 指定 environment 时才可见。',
+  )
+}
 if (!password) {
   fail(
     '缺少 TAURI_SIGNING_PRIVATE_KEY_PASSWORD。\n' +
-      '私钥必须带密码：无密码私钥在非交互环境（CI）里会卡在密码提示上，作业永远不结束。',
+      '在 GitHub 仓库 Settings → Secrets and variables → Actions → Repository secrets 添加：\n' +
+      '  TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ~/.tauri/fontend-deploy.password.txt 的内容（32 字符，结尾不要带换行）\n' +
+      '注意要加在 Repository secrets 里；Environment secrets 只有在 workflow 指定 environment 时才可见。',
   )
 }
-if (!rawKey) {
-  fail('缺少 TAURI_SIGNING_PRIVATE_KEY（私钥内容或私钥文件路径）')
+if (rawKey === password) {
+  fail('TAURI_SIGNING_PRIVATE_KEY 和 TAURI_SIGNING_PRIVATE_KEY_PASSWORD 填成了同一个值，请检查两个 Secret。')
 }
 
 const value = existsSync(rawKey) ? readFileSync(rawKey, 'utf8').trim() : rawKey
