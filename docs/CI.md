@@ -39,11 +39,15 @@ Settings → Secrets and variables → Actions → New repository secret：
 
 | Secret | 值 |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | `~/.tauri/fontend-deploy.key` 的文件内容（单行 base64） |
+| `TAURI_SIGNING_PRIVATE_KEY` | `~/.tauri/fontend-deploy.key` 的文件内容（单行 base64，约 348 字符，以 `dW50cnVzdGVkIGNvbW1lbnQ6IHJzaWdu` 开头） |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | `~/.tauri/fontend-deploy.password.txt` 的内容 |
 
 `GITHUB_TOKEN` 由 Actions 自动提供（workflow 里已有 `permissions: contents: write`），
 用于创建 Release，不需要手工创建 token。
+
+> 注意：别填成 `fontend-deploy.key.b64`（对 `.key` 又 base64 了一次，464 字符、以 `ZFc1` 开头），
+> 也别填成 `.key.pub`（公钥）。CI 里的 `scripts/ci/prepare-signing-key.mjs` 会自动兼容前两种私钥写法，
+> 公钥会直接报错。若构建日志出现 `Missing comment in secret key`，就是这里填错了。
 
 **必须确保私钥与 `src-tauri/tauri.conf.json` 里的 `plugins.updater.pubkey` 配对**，
 否则打出来的 `.sig` 客户端验不过——`scripts/ci/build.mjs` 会检查 Tauri 的
@@ -143,6 +147,7 @@ open /Applications/fontend-deploy.app
 | 文件 | 作用 |
 |---|---|
 | `scripts/ci/verify-release.mjs` | 版本号三处一致、tag 匹配、更新配置齐全、文件无 BOM |
+| `scripts/ci/prepare-signing-key.mjs` | 把 Secrets 里的私钥规范化成 `.ci/tauri.key`（兼容 `.key` / `.key.b64` / 原始文本，拒绝公钥） |
 | `scripts/ci/build.mjs` | 包装 `pnpm tauri build`，失败或私钥/pubkey 不匹配时让 job 失败 |
 | `scripts/ci/collect-artifacts.mjs` | 按 `.sig` 里的版本号挑选本次产物，校验后复制到 `release/<平台>/` |
 | `scripts/ci/make-latest-json.mjs` | 汇总两个平台，生成指向 Release 资产的 `latest.json` |

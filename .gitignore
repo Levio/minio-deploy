@@ -32,3 +32,5 @@ dist-ssr
 
 # 发布产物
 /release/
+# CI 构建前生成的临时签名私钥
+/.ci/

@@ -54,9 +54,15 @@ jobs:
       - name: Verify release config
         run: node scripts/ci/verify-release.mjs
 
-      - name: Build (NSIS)
+      - name: Prepare signing key
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/ci/prepare-signing-key.mjs
+
+      - name: Build (NSIS)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.workspace }}/.ci/tauri.key
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node scripts/ci/build.mjs --bundles nsis
 
@@ -93,9 +99,15 @@ jobs:
       - name: Verify release config
         run: node scripts/ci/verify-release.mjs
 
-      - name: Build (app + updater artifact)
+      - name: Prepare signing key
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/ci/prepare-signing-key.mjs
+
+      - name: Build (app + updater artifact)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.workspace }}/.ci/tauri.key
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: node scripts/ci/build.mjs --bundles app
 
