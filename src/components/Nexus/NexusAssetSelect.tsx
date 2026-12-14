@@ -253,6 +253,8 @@ const NexusAssetSelect: React.FC<Props> = ({
         title: "操作",
         key: "operation",
         width: 90,
+        // 固定在右侧，横向滚动时「选择」按钮始终可见
+        fixed: "right",
         render: (_, record) => (
           <Button
             type="link"
