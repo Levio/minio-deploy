@@ -7,7 +7,9 @@ use crate::models::config::NexusConfig;
 use crate::models::deploy::{DeployAction, DeployVersion};
 use crate::models::nexus::NexusAsset;
 use crate::services::minio::MinioService;
-use crate::services::nexus::{encode_path, normalize_base_url, parse_asset_path, NexusService};
+use crate::services::nexus::{
+    build_http_client, encode_path, normalize_base_url, parse_asset_path, NexusService,
+};
 use crate::utils::archive;
 
 /// 拼接 Nexus 状态探测地址；base_url 只允许 http/https，避免命令收到非法地址后 panic
@@ -45,10 +47,7 @@ fn map_status_result(status: u16, body: &str) -> Result<String, String> {
 pub async fn test_nexus_connection(nexus: NexusConfig) -> Result<String, String> {
     let url = nexus_status_url(&nexus.base_url)?;
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {}", e))?;
+    let client = build_http_client(&nexus, Duration::from_secs(10))?;
 
     let mut request = client.get(&url);
     if !nexus.username.is_empty() {
@@ -348,10 +347,7 @@ pub async fn deploy_nexus_asset(
     let temp_dir = tempfile::tempdir().map_err(|e| format!("创建临时目录失败: {}", e))?;
     let download_path = temp_dir.path().join(&file_name);
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(NEXUS_DOWNLOAD_TIMEOUT_SECS))
-        .build()
-        .map_err(|e| format!("创建 Nexus 下载客户端失败: {}", e))?;
+    let client = build_http_client(&config, Duration::from_secs(NEXUS_DOWNLOAD_TIMEOUT_SECS))?;
 
     let downloaded_size = download_asset_to_file(&client, &url, &config, &download_path).await?;
 
@@ -418,10 +414,11 @@ pub async fn deploy_nexus_asset(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_download_url, ensure_nexus_configured, map_status_result, nexus_status_url,
-        resolve_asset_identity, test_nexus_connection,
+        build_download_url, download_asset_to_file, ensure_nexus_configured, map_status_result,
+        nexus_status_url, resolve_asset_identity, test_nexus_connection,
     };
     use crate::models::config::NexusConfig;
+    use crate::services::nexus::build_http_client;
     use std::time::Duration;
 
     #[test]
@@ -514,9 +511,33 @@ mod tests {
             base_url: "https://nexus.xxx.cn".to_string(),
             repository: "aseit-magnet-usekit".to_string(),
             path_prefix: "com/aseit".to_string(),
+            ca_cert_path: String::new(),
             username: String::new(),
             password: String::new(),
         }
+    }
+
+    /// 真实下载验证（默认跳过）：需要 NEXUS_TEST_ASSET_URL，内部 CA 再设 NEXUS_TEST_CA。
+    #[tokio::test]
+    #[ignore = "需要真实 Nexus 制品：NEXUS_TEST_ASSET_URL / NEXUS_TEST_CA"]
+    async fn nexus_live_download_streams_asset() {
+        let Ok(url) = std::env::var("NEXUS_TEST_ASSET_URL") else {
+            return;
+        };
+        let config = NexusConfig {
+            base_url: std::env::var("NEXUS_TEST_BASE_URL").unwrap_or_default(),
+            repository: std::env::var("NEXUS_TEST_REPOSITORY").unwrap_or_default(),
+            ca_cert_path: std::env::var("NEXUS_TEST_CA").unwrap_or_default(),
+            ..Default::default()
+        };
+        let client = build_http_client(&config, Duration::from_secs(300)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("asset.tar");
+        let bytes = download_asset_to_file(&client, &url, &config, &dest)
+            .await
+            .unwrap();
+        assert!(bytes > 1_000_000, "下载字节数异常: {}", bytes);
+        assert_eq!(std::fs::metadata(&dest).unwrap().len(), bytes);
     }
 
     #[test]

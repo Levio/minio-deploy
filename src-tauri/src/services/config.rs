@@ -207,6 +207,7 @@ mod tests {
             base_url: "https://nexus.xxx.cn".to_string(),
             repository: "aseit-magnet-usekit".to_string(),
             path_prefix: "com/aseit".to_string(),
+            ca_cert_path: String::new(),
             username: "jenkins".to_string(),
             password: password.to_string(),
         }

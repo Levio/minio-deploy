@@ -13,6 +13,7 @@ export const EMPTY_NEXUS_CONFIG: NexusConfig = {
   base_url: "",
   repository: "",
   path_prefix: "",
+  ca_cert_path: "",
   username: "",
   password: "",
 };
@@ -33,6 +34,7 @@ export const normalizeNexusConfig = (
     .trim()
     .replace(/^\/+/, "")
     .replace(/\/+$/, ""),
+  ca_cert_path: (values?.ca_cert_path || "").trim(),
   username: (values?.username || "").trim(),
   password: values?.password || "",
 });
@@ -137,6 +139,14 @@ const NexusConfigForm: React.FC<NexusConfigFormProps> = ({
         tooltip="可选，用于缩小搜索范围，例如 com/aseit；留空表示搜索整个仓库"
       >
         <Input placeholder="可选，如: com/aseit" allowClear />
+      </Form.Item>
+
+      <Form.Item
+        name="ca_cert_path"
+        label="CA 证书路径"
+        tooltip="可选。公司内网 Nexus 用自签/内部 CA 且系统未信任时，填 PEM 或 DER 文件路径；留空使用系统信任库"
+      >
+        <Input placeholder="可选，如 /Users/me/.tauri/aseit-root-ca.pem" allowClear />
       </Form.Item>
 
       <Form.Item

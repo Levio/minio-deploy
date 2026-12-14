@@ -21,8 +21,12 @@
 1. Nexus 上存在 Jenkins 发布的功能包制品，且当前网络可访问 Nexus 地址。
 2. 制品可匿名读取，或准备好只读账号的用户名/密码（两者都支持）。
 3. 目标仓库的 `/service/rest/v1/search/assets` REST 接口可用（Nexus 3 默认开启）。
-4. 制品格式为 `.tar`、`.tar.gz` / `.tgz`、`.zip` 之一，其余格式会明确报「不支持」。
-5. 当前环境（MinIO）配置可用，因为下载解压后复用原有上传链路。
+4. 制品格式为 `.tar`、`.tar.gz` / `.tgz`、`.zip` 之一，其余格式不会出现在列表里；
+   直接下载非压缩包部署时会明确报「不支持」。
+5. 若 Nexus 使用自签/内部 CA，且当前系统未信任该 CA，需在配置里填写「CA 证书路径」，
+   否则 HTTPS 请求会报证书不受信。注意 macOS 平台校验要求证书有效期不超过 825 天，
+   长期有效的内部证书建议走「CA 证书路径」+ rustls 内置校验（本工具已强制使用该方式）。
+6. 当前环境（MinIO）配置可用，因为下载解压后复用原有上传链路。
 
 ## 2. 配置 Nexus
 
@@ -34,6 +38,7 @@ Nexus 未配置」状态标签）。弹窗内表单字段如下：
 | Nexus 地址 | 是 | 仅 `http://` 或 `https://` 开头，不要带 `/service/rest` 等接口路径 | `https://nexus.xxx.cn` |
 | 仓库名 | 是 | 制品所在仓库名，用于拼接 `/repository/<仓库名>/...` 下载地址 | `aseit-magnet-usekit` |
 | 路径前缀 | 否 | 缩小搜索范围；留空表示搜索整个仓库 | `com/aseit` |
+| CA 证书路径 | 否 | 内部 Nexus 用自签/内部 CA 且系统未信任时填写（PEM/DER）；留空使用系统信任库 | `~/.tauri/aseit-root-ca.pem` |
 | 用户名 | 否 | 留空即匿名访问 | `deploy-reader` |
 | 密码 | 否 | 与用户名配套；落盘时由 `ConfigService` 以 AES-GCM 加密 | `******` |
 
@@ -106,6 +111,9 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
   `Nexus 资产分页超过上限（20 页），请缩小关键词或路径前缀后重试`。
 - 过滤：先按「路径前缀」过滤，再在本地按关键词做匹配。关键词匹配不区分大小写，
   且忽略 `-`、`_`、`.`、空白等分隔符（例如 `abc-d` 能命中 `abcd`，反之亦然）。
+- 列表只保留 `.tar` / `.tar.gz` / `.tgz` / `.zip` 制品，自动过滤 `.md5`、`.sha1` 等旁文件。
+- Nexus raw 仓库的 `search/assets` 响应不返回 `fileSize`，列表大小列显示 `-`；
+  部署时以实际下载/打包后的文件大小写入版本记录。
 - 过滤在本地完成的原因：Nexus 全文检索的语义与界面提示的匹配规则不一致
   （分词、大小写、分隔符），本地过滤可保证「看到的规则 = 实际结果」。
 - 路径无法解析出版本/文件名的条目会被跳过并记录日志，不会让整次查询失败。
@@ -136,6 +144,7 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 | 场景 | 提示内容（片段） |
 | --- | --- |
 | 未配置地址/仓库 | `请先配置 Nexus（地址与仓库名不能为空）` |
+| CA 证书读取/解析失败 | `读取 Nexus CA 证书失败: <路径>（<原因>）` / `解析 Nexus CA 证书失败: <路径>（…，需 PEM 或 DER 格式）` |
 | 搜索 HTTP 失败 | `Nexus 资产查询失败: HTTP <code> <reason>（<响应体摘要>）` |
 | 下载 HTTP 失败 | `下载 Nexus 制品失败: HTTP <code> <reason>（<响应体摘要>）` |
 | 下载到空文件 | `下载的 Nexus 制品为空文件: <url>` |

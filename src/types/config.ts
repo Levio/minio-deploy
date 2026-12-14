@@ -32,6 +32,8 @@ export interface NexusConfig {
   repository: string;
   /** 可选路径前缀，如 com/aseit */
   path_prefix: string;
+  /** 可选：内部 CA 证书文件路径（PEM/DER），留空使用系统信任库 */
+  ca_cert_path: string;
   /** 可选用户名，留空表示匿名 */
   username: string;
   /** 可选密码，留空表示匿名；后端落盘时 AES-GCM 加密 */

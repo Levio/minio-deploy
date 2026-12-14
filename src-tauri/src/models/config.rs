@@ -42,6 +42,8 @@ pub struct NexusConfig {
     #[serde(default)]
     pub path_prefix: String, // 可选路径前缀，如 com/aseit
     #[serde(default)]
+    pub ca_cert_path: String, // 可选：内部 CA 证书文件路径（PEM/DER），留空使用系统信任库
+    #[serde(default)]
     pub username: String, // 可选用户名，留空表示匿名
     #[serde(default)]
     pub password: String, // 可选密码，留空表示匿名（落盘时 AES-GCM 加密）
@@ -191,6 +193,7 @@ mod tests {
             base_url: "https://nexus.xxx.cn".to_string(),
             repository: "aseit-magnet-usekit".to_string(),
             path_prefix: "com/aseit".to_string(),
+            ca_cert_path: String::new(),
             username: "jenkins".to_string(),
             password: "s3cr3t".to_string(),
         }

@@ -36,7 +36,8 @@ interface DeployFormValues {
 }
 
 const formatSize = (size: number): string => {
-  if (!Number.isFinite(size) || size < 0) return "-";
+  // Nexus raw 仓库的 search/assets 不返回 fileSize，后端按 0 处理；显示「-」而不是 0 B
+  if (!Number.isFinite(size) || size <= 0) return "-";
   if (size < 1024) return `${size} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let value = size / 1024;

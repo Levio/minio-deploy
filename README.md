@@ -125,6 +125,8 @@ Nexus 未配置」状态标签），字段如下：
 - **Nexus 地址**：如 `https://nexus.xxx.cn`（不要带 `/service/rest` 等接口路径）
 - **仓库名**：如 `aseit-magnet-usekit`
 - **路径前缀**：可选，如 `com/aseit`，用于缩小搜索范围
+- **CA 证书路径**：可选。公司内网 Nexus 用自签/内部 CA 且系统未信任时，填 PEM/DER 文件路径
+  （如 `/Users/me/.tauri/aseit-root-ca.pem`）；留空使用系统信任库
 - **用户名 / 密码**：可选，留空即匿名访问；密码由 `ConfigService` 以 AES-GCM 加密存储
 
 弹窗内「测试连接」会调用 `/service/rest/v1/status` 并返回明确结果，例如

@@ -1,10 +1,12 @@
 use std::future::Future;
+use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::models::config::NexusConfig;
 use crate::models::nexus::NexusAsset;
+use crate::utils::archive;
 
 /// Nexus 资产搜索接口（与 Requirement 一致，命令层可 grep 到该常量）
 pub const NEXUS_SEARCH_ASSETS_PATH: &str = "/service/rest/v1/search/assets";
@@ -100,6 +102,11 @@ pub fn parse_search_assets(body: &str) -> Result<(Vec<NexusAsset>, Option<String
     for item in response.items {
         let path = item.path.trim();
         if path.is_empty() {
+            continue;
+        }
+        // 只保留可部署的压缩包：跳过 .md5/.sha1 等校验旁文件与其它格式，
+        // 避免用户在下拉列表里选中无法解压的制品。
+        if archive::detect_format(Path::new(path)).is_err() {
             continue;
         }
         let parsed = match parse_asset_path(path) {
@@ -290,6 +297,43 @@ pub fn filter_assets(assets: &[NexusAsset], keyword: &str) -> Vec<NexusAsset> {
         .collect()
 }
 
+/// 构建 Nexus HTTP 客户端，可选加载自定义 CA 证书。
+///
+/// 公司内网 Nexus 常用自签/内部 CA，系统信任库往往没有；此时在配置里填
+/// `ca_cert_path`（PEM 或 DER）即可让搜索、状态探测、下载三条链路都信任该 CA。
+/// 留空则沿用系统信任库（Windows 域内机器通常已由域策略下发）。
+pub fn build_http_client(
+    config: &NexusConfig,
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    // 强制使用 rustls + webpki 根：rust-s3 会把 reqwest 的 native-tls 特性一并打开，
+    // 默认后端会走系统信任库；而 macOS 平台校验对超过 825 天的内部证书一律拒绝
+    // （-67901），内部 Nexus 证书常见这种情况。rustls 内置校验不受该平台策略限制。
+    let mut builder = reqwest::Client::builder()
+        .use_rustls_tls()
+        .timeout(timeout);
+
+    if !config.ca_cert_path.trim().is_empty() {
+        let path = Path::new(config.ca_cert_path.trim());
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("读取 Nexus CA 证书失败: {}（{}）", path.display(), e))?;
+        let cert = reqwest::Certificate::from_pem(&bytes)
+            .or_else(|_| reqwest::Certificate::from_der(&bytes))
+            .map_err(|e| {
+                format!(
+                    "解析 Nexus CA 证书失败: {}（{}，需 PEM 或 DER 格式）",
+                    path.display(),
+                    e
+                )
+            })?;
+        builder = builder.add_root_certificate(cert);
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("创建 Nexus HTTP 客户端失败: {}", e))
+}
+
 /// Nexus 资产查询客户端
 pub struct NexusService {
     config: NexusConfig,
@@ -303,10 +347,7 @@ impl NexusService {
             return Err("Nexus 仓库名不能为空，请先配置 Nexus".to_string());
         }
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(NEXUS_REQUEST_TIMEOUT_SECS))
-            .build()
-            .map_err(|e| format!("创建 Nexus HTTP 客户端失败: {}", e))?;
+        let client = build_http_client(config, Duration::from_secs(NEXUS_REQUEST_TIMEOUT_SECS))?;
 
         Ok(Self {
             config: config.clone(),
@@ -453,6 +494,85 @@ mod tests {
         assert_eq!(assets[1].version, "46");
         assert_eq!(assets[1].size, 2097152);
         assert_eq!(assets[1].last_modified, "2026-01-03T03:04:05.000+00:00");
+    }
+
+    /// Nexus raw 仓库的制品旁边通常还有 .md5/.sha1 校验文件，它们不是可部署制品，
+    /// 解析时直接跳过，避免列表里出现选不中的“版本”。
+    #[test]
+    fn parse_search_assets_skips_non_archive_sidecars() {
+        let body = r#"{
+            "items": [
+                {"path": "com/aseit/x/45/x-45.tar", "lastModified": "2026-01-01T00:00:00Z"},
+                {"path": "com/aseit/x/45/x-45.tar.md5", "lastModified": "2026-01-01T00:00:00Z"},
+                {"path": "com/aseit/x/45/x-45.tar.sha1", "lastModified": "2026-01-01T00:00:00Z"},
+                {"path": "com/aseit/x/45/x-45.zip", "lastModified": "2026-01-01T00:00:00Z"}
+            ]
+        }"#;
+        let (assets, _) = parse_search_assets(body).unwrap();
+        assert_eq!(assets.len(), 2);
+        assert!(assets.iter().all(|a| a.path.ends_with(".tar") || a.path.ends_with(".zip")));
+    }
+
+    #[test]
+    fn build_http_client_rejects_missing_ca_file() {
+        let config = NexusConfig {
+            base_url: "https://nexus.example".to_string(),
+            repository: "repo".to_string(),
+            ca_cert_path: "/nonexistent/aseit-ca.pem".to_string(),
+            ..Default::default()
+        };
+        let err = build_http_client(&config, Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("CA"), "err = {}", err);
+    }
+
+    /// 真实 Nexus 连通性验证（默认跳过）：需设置 NEXUS_TEST_BASE_URL，
+    /// 内部 CA 场景再设 NEXUS_TEST_CA 指向 PEM/DER 文件。
+    #[tokio::test]
+    #[ignore = "需要真实 Nexus：NEXUS_TEST_BASE_URL / NEXUS_TEST_CA"]
+    async fn nexus_live_status_with_custom_ca() {
+        let Ok(base_url) = std::env::var("NEXUS_TEST_BASE_URL") else {
+            return;
+        };
+        let config = NexusConfig {
+            base_url: base_url.clone(),
+            repository: std::env::var("NEXUS_TEST_REPOSITORY").unwrap_or_default(),
+            ca_cert_path: std::env::var("NEXUS_TEST_CA").unwrap_or_default(),
+            ..Default::default()
+        };
+        let client = build_http_client(&config, Duration::from_secs(10)).unwrap();
+        let url = format!("{}/service/rest/v1/status", base_url.trim_end_matches('/'));
+        let response = client.get(&url).send().await.unwrap();
+        assert!(response.status().is_success(), "HTTP {}", response.status());
+    }
+
+    /// 真实搜索验证（默认跳过）：只返回可部署压缩包、旁文件被过滤、样例版本可命中。
+    #[tokio::test]
+    #[ignore = "需要真实 Nexus：NEXUS_TEST_BASE_URL / NEXUS_TEST_REPOSITORY / NEXUS_TEST_CA"]
+    async fn nexus_live_search_returns_only_archives() {
+        let Ok(base_url) = std::env::var("NEXUS_TEST_BASE_URL") else {
+            return;
+        };
+        let config = NexusConfig {
+            base_url,
+            repository: std::env::var("NEXUS_TEST_REPOSITORY").unwrap_or_default(),
+            path_prefix: std::env::var("NEXUS_TEST_PATH_PREFIX").unwrap_or_else(|_| "com/aseit".into()),
+            ca_cert_path: std::env::var("NEXUS_TEST_CA").unwrap_or_default(),
+            ..Default::default()
+        };
+        let service = NexusService::new(&config).unwrap();
+        let assets = service.search_assets("aseitmagnet").await.unwrap();
+        assert!(!assets.is_empty(), "搜索应至少返回一个制品");
+        assert!(
+            assets.iter().all(|asset| {
+                let path = asset.path.to_ascii_lowercase();
+                path.ends_with(".tar") || path.ends_with(".tar.gz") || path.ends_with(".tgz") || path.ends_with(".zip")
+            }),
+            "列表不应出现 .md5/.sha1 等旁文件"
+        );
+        assert!(
+            assets.iter().any(|asset| asset.version == "45"),
+            "应能搜索到版本 45"
+        );
     }
 
     #[tokio::test]
