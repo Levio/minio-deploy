@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "release:version": "node scripts/ci/set-version.mjs",
-    "release:verify": "node scripts/ci/verify-release.mjs"
+    "release:verify": "node scripts/ci/verify-release.mjs",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "typecheck": "tsc --noEmit",
+    "lint": "cargo clippy --manifest-path src-tauri/Cargo.toml"
   },
   "dependencies": {
     "@ant-design/icons": "^6.1.0",
