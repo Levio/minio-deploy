@@ -1,7 +1,14 @@
 import { create } from "zustand";
 
-import { AppConfig, EnvironmentConfig, NexusConfig } from "../types/config";
+import {
+  AppConfig,
+  EnvironmentConfig,
+  ImportPreview,
+  ImportResult,
+  NexusConfig,
+} from "../types/config";
 import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
 
 interface ConfigStore {
   config: AppConfig | null;
@@ -21,6 +28,24 @@ interface ConfigStore {
   deleteEnvironment: (envId: string) => Promise<void>;
   exportConfig: (envId?: string) => Promise<string>;
   importConfig: (jsonStr: string) => Promise<void>;
+  /**
+   * 导出选中的环境为带格式标识的 .json 文件。
+   * 路径由系统保存对话框选择；用户取消时返回 null。
+   */
+  exportEnvironmentsToFile: (envIds: string[]) => Promise<string | null>;
+  /**
+   * 预览导入：解析 JSON、校验环境、检测 host+port 冲突，不写配置。
+   * 解析失败/格式不符时后端返回含「配置」或「格式」的 Err。
+   */
+  previewImportConfig: (jsonStr: string) => Promise<ImportPreview>;
+  /**
+   * 应用导入：overwriteConflicts 为用户勾选覆盖的冲突项（现有环境 id）。
+   * 完成后重新加载配置刷新环境列表。
+   */
+  applyImportConfig: (
+    jsonStr: string,
+    overwriteConflicts: string[]
+  ) => Promise<ImportResult>;
 }
 
 export const useConfigStore = create<ConfigStore>((set, get) => ({
@@ -138,6 +163,60 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
     try {
       await invoke("import_config", { jsonStr });
       await get().loadConfig();
+    } catch (error) {
+      set({ error: String(error), loading: false });
+      throw error;
+    }
+  },
+
+  exportEnvironmentsToFile: async (envIds: string[]) => {
+    if (envIds.length === 0) {
+      throw new Error("请至少选择一个环境进行导出");
+    }
+
+    // 系统保存对话框：由用户选择导出文件路径
+    const filePath = await save({
+      title: "导出环境配置",
+      defaultPath: `environments-export-${new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/[:T]/g, "-")}.json`,
+      filters: [{ name: "JSON 配置文件", extensions: ["json"] }],
+    });
+    if (!filePath) {
+      // 用户取消保存，不视为错误
+      return null;
+    }
+
+    try {
+      await invoke("export_environments_to_file", { envIds, filePath });
+      return filePath;
+    } catch (error) {
+      set({ error: String(error) });
+      throw error;
+    }
+  },
+
+  previewImportConfig: async (jsonStr: string) => {
+    try {
+      return await invoke<ImportPreview>("preview_import_config", { jsonStr });
+    } catch (error) {
+      set({ error: String(error) });
+      throw error;
+    }
+  },
+
+  applyImportConfig: async (jsonStr: string, overwriteConflicts: string[]) => {
+    set({ loading: true, error: null });
+    try {
+      const result = await invoke<ImportResult>("apply_import_config", {
+        jsonStr,
+        overwriteConflicts,
+      });
+      // 导入成功后重新加载配置，刷新环境列表
+      await get().loadConfig();
+      set({ loading: false });
+      return result;
     } catch (error) {
       set({ error: String(error), loading: false });
       throw error;

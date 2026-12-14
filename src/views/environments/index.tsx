@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useConfigStore } from "../../store/configStore";
 import "./index.css";
 
-import { Button, Empty, Modal, Skeleton, Tag } from "antd";
+import { Button, Checkbox, Empty, Modal, Skeleton, Tag, message } from "antd";
 import { PlusCircleOutlined } from "@ant-design/icons";
 import EnvironmentView from "@/components/Environment/EnvironmentView";
+import ImportEnvironmentModal from "@/components/Environment/ImportEnvironmentModal";
+import type { ImportPreview } from "@/types/config";
 import NexusConfigForm, {
   isNexusConfigured,
 } from "@/components/Nexus/NexusConfigForm";
@@ -15,9 +17,27 @@ import PkgManager from "./pkgManager";
 import UpdateChecker from "@/components/Update/UpdateChecker";
 
 const Environments = () => {
-  const { config, loadConfig, loading } = useConfigStore();
+  const {
+    config,
+    loadConfig,
+    loading,
+    exportEnvironmentsToFile,
+    previewImportConfig,
+    applyImportConfig,
+  } = useConfigStore();
   const [pkgManagerOpen, setPkgManagerOpen] = useState(false);
   const [nexusConfigOpen, setNexusConfigOpen] = useState(false);
+  // 导出环境：多选面板状态
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [selectedEnvIds, setSelectedEnvIds] = useState<string[]>([]);
+  // 导入环境：文件选择 + 预览/冲突覆盖弹窗
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importJson, setImportJson] = useState("");
+  const [importFileName, setImportFileName] = useState<string>();
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
   useEffect(() => {
     loadConfig();
     let unListen: UnlistenFn;
@@ -34,6 +54,96 @@ const Environments = () => {
   const environmentList = Object.values(config?.environments || {}) || [];
   const handleAddEnvironment = () => {
     openEnvConfigWindow();
+  };
+  const allSelected =
+    environmentList.length > 0 &&
+    selectedEnvIds.length === environmentList.length;
+  const toggleEnvSelected = (envId: string, checked: boolean) => {
+    setSelectedEnvIds((prev) =>
+      checked
+        ? prev.includes(envId)
+          ? prev
+          : [...prev, envId]
+        : prev.filter((id) => id !== envId)
+    );
+  };
+  const openExportDialog = () => {
+    // 每次打开都从空选择开始，避免上次勾选残留
+    setSelectedEnvIds([]);
+    setExportOpen(true);
+  };
+  const handleExportEnvironments = async () => {
+    if (selectedEnvIds.length === 0) {
+      message.warning("请至少选择一个环境");
+      return;
+    }
+    setExporting(true);
+    try {
+      const filePath = await exportEnvironmentsToFile(selectedEnvIds);
+      if (filePath) {
+        message.success(`已导出 ${selectedEnvIds.length} 个环境`);
+        setExportOpen(false);
+        setSelectedEnvIds([]);
+      }
+      // filePath 为 null 表示用户取消了保存对话框
+    } catch (error) {
+      message.error(`导出失败：${String(error)}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+  const openImportDialog = () => {
+    // 用隐藏的文件选择框打开系统文件选择器，选中后读取 JSON 文本再请求后端预览
+    importInputRef.current?.click();
+  };
+  const handleImportFileChange = async (
+    event: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    // 允许再次选择同一个文件
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const jsonStr = await file.text();
+      // 先预览：解析/校验/冲突检测，不直接写配置
+      const preview = await previewImportConfig(jsonStr);
+      setImportJson(jsonStr);
+      setImportFileName(file.name);
+      setImportPreview(preview);
+      // 冲突项默认不勾选覆盖
+      setImportOpen(true);
+    } catch (error) {
+      message.error(`解析配置失败：${String(error)}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+  const handleConfirmImport = async (overwriteConflictKeys: string[]) => {
+    if (!importJson) {
+      message.error("请先选择要导入的配置文件");
+      return;
+    }
+
+    setImporting(true);
+    try {
+      // store 内导入成功后会重新加载配置，环境列表随之刷新
+      const result = await applyImportConfig(importJson, overwriteConflictKeys);
+      message.success(
+        `导入完成：新增 ${result.added} 个，覆盖 ${result.overwritten} 个，跳过 ${result.skipped} 个`
+      );
+      setImportOpen(false);
+      setImportPreview(null);
+      setImportJson("");
+      setImportFileName(undefined);
+    } catch (error) {
+      message.error(`导入失败：${String(error)}`);
+    } finally {
+      setImporting(false);
+    }
   };
   return (
     <section className="flex flex-col gap-4 w-full h-full overflow-hidden">
@@ -52,6 +162,24 @@ const Environments = () => {
         >
           Nexus 配置
         </Button>
+        <Button color="cyan" variant="solid" onClick={openExportDialog}>
+          导出环境
+        </Button>
+        <Button
+          color="cyan"
+          variant="solid"
+          loading={importing}
+          onClick={openImportDialog}
+        >
+          导入环境
+        </Button>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={handleImportFileChange}
+        />
         <Tag color={isNexusConfigured(config?.nexus) ? "green" : "default"}>
           {isNexusConfigured(config?.nexus) ? "Nexus 已配置" : "Nexus 未配置"}
         </Tag>
@@ -119,6 +247,63 @@ const Environments = () => {
           onSuccess={() => setNexusConfigOpen(false)}
         />
       </Modal>
+      <Modal
+        open={exportOpen}
+        title="导出环境"
+        width={560}
+        okText={
+          selectedEnvIds.length > 0
+            ? `导出（${selectedEnvIds.length}）`
+            : "导出"
+        }
+        okButtonProps={{ disabled: selectedEnvIds.length === 0 }}
+        confirmLoading={exporting}
+        onOk={handleExportEnvironments}
+        onCancel={() => setExportOpen(false)}
+        destroyOnHidden
+      >
+        <div className="flex flex-col gap-3">
+          <Checkbox
+            checked={allSelected}
+            indeterminate={selectedEnvIds.length > 0 && !allSelected}
+            onChange={(e) =>
+              setSelectedEnvIds(
+                e.target.checked ? environmentList.map((env) => env.id) : []
+              )
+            }
+          >
+            全选（{environmentList.length} 个环境）
+          </Checkbox>
+          {environmentList.length === 0 ? (
+            <Empty description="暂无可导出的环境" />
+          ) : (
+            <div className="flex flex-col gap-1 max-h-[50vh] overflow-auto">
+              {environmentList.map((environment) => (
+                <Checkbox
+                  key={environment.id}
+                  checked={selectedEnvIds.includes(environment.id)}
+                  onChange={(e) =>
+                    toggleEnvSelected(environment.id, e.target.checked)
+                  }
+                >
+                  {environment.name}
+                  <span className="text-gray-400 ml-2">
+                    {environment.minio.host}:{environment.minio.port}
+                  </span>
+                </Checkbox>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
+      <ImportEnvironmentModal
+        open={importOpen}
+        preview={importPreview}
+        fileName={importFileName}
+        confirming={importing}
+        onCancel={() => setImportOpen(false)}
+        onConfirm={handleConfirmImport}
+      />
     </section>
   );
 };

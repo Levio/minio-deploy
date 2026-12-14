@@ -35,3 +35,6 @@ dist-ssr
 # CI 构建前生成的临时签名私钥
 /.ci/
 .agent-brain/
+
+# dsh-graph 看板数据（会话工具生成，不入库）
+.dsh-graph/
