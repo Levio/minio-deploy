@@ -40,8 +40,24 @@ const ImportEnvironmentModal: React.FC<ImportEnvironmentModalProps> = ({
   const addableCount = preview?.environments.length ?? 0;
   const conflictCount = preview?.conflicts.length ?? 0;
   const invalidCount = preview?.invalid.length ?? 0;
+  // 已勾选覆盖的冲突条数（默认 0：默认不覆盖）
+  const selectedConflictCount = (preview?.conflicts ?? []).filter((conflict) =>
+    overwriteKeys.includes(conflict.existing.id)
+  ).length;
+  const allConflictsSelected =
+    conflictCount > 0 && selectedConflictCount === conflictCount;
   // 没有可新增项、也没有勾选任何覆盖项时，导入不会产生任何变更
   const nothingToImport = addableCount === 0 && overwriteKeys.length === 0;
+
+  const toggleAllConflicts = (checked: boolean) => {
+    setOverwriteKeys(
+      checked
+        ? Array.from(
+            new Set((preview?.conflicts ?? []).map((c) => c.existing.id))
+          )
+        : []
+    );
+  };
 
   const toggleOverwrite = (existingId: string, checked: boolean) => {
     setOverwriteKeys((prev) =>
@@ -85,6 +101,15 @@ const ImportEnvironmentModal: React.FC<ImportEnvironmentModalProps> = ({
                 以下导入环境与现有环境的主机+端口完全相同，默认不覆盖；
                 勾选「覆盖现有环境」后，确认导入会用导入项覆盖对应现有环境（保留现有环境 id）。
               </div>
+              <Checkbox
+                checked={allConflictsSelected}
+                indeterminate={
+                  selectedConflictCount > 0 && !allConflictsSelected
+                }
+                onChange={(e) => toggleAllConflicts(e.target.checked)}
+              >
+                全选冲突项（已勾选覆盖 {selectedConflictCount} / {conflictCount}）
+              </Checkbox>
               <div className="flex flex-col gap-1">
                 {preview.conflicts.map((conflict, index) => {
                   const existingId = conflict.existing.id;
@@ -135,6 +160,9 @@ const ImportEnvironmentModal: React.FC<ImportEnvironmentModalProps> = ({
           {invalidCount > 0 && (
             <div className="flex flex-col gap-2">
               <div className="font-bold">校验失败的环境（{invalidCount}）</div>
+              <div className="text-gray-500 text-xs">
+                以下环境未通过校验，确认导入时会跳过，不会写入配置。
+              </div>
               <div className="flex flex-col gap-1">
                 {preview.invalid.map((invalid) => (
                   <div

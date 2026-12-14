@@ -93,6 +93,10 @@ const Environments = () => {
     }
   };
   const openImportDialog = () => {
+    // 导入进行中再次点击不重复打开文件选择器，避免并发预览/导入
+    if (importing) {
+      return;
+    }
     // 用隐藏的文件选择框打开系统文件选择器，选中后读取 JSON 文本再请求后端预览
     importInputRef.current?.click();
   };
@@ -117,6 +121,11 @@ const Environments = () => {
       // 冲突项默认不勾选覆盖
       setImportOpen(true);
     } catch (error) {
+      // 解析失败时清掉上一次的预览，避免旧预览被误确认导入
+      setImportOpen(false);
+      setImportJson("");
+      setImportPreview(null);
+      setImportFileName(undefined);
       message.error(`解析配置失败：${String(error)}`);
     } finally {
       setImporting(false);
@@ -263,6 +272,9 @@ const Environments = () => {
         destroyOnHidden
       >
         <div className="flex flex-col gap-3">
+          <div className="text-xs text-gray-500">
+            已选 {selectedEnvIds.length} / 共 {environmentList.length} 个环境
+          </div>
           <Checkbox
             checked={allSelected}
             indeterminate={selectedEnvIds.length > 0 && !allSelected}
@@ -294,6 +306,9 @@ const Environments = () => {
               ))}
             </div>
           )}
+          <div className="text-xs text-orange-500">
+            导出文件包含所选环境的 MinIO 完整配置（含 secret_key 明文），仅用于迁移/备份，请妥善保管。
+          </div>
         </div>
       </Modal>
       <ImportEnvironmentModal

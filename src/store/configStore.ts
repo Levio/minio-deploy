@@ -174,15 +174,22 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
       throw new Error("请至少选择一个环境进行导出");
     }
 
-    // 系统保存对话框：由用户选择导出文件路径
-    const filePath = await save({
-      title: "导出环境配置",
-      defaultPath: `environments-export-${new Date()
-        .toISOString()
-        .slice(0, 19)
-        .replace(/[:T]/g, "-")}.json`,
-      filters: [{ name: "JSON 配置文件", extensions: ["json"] }],
-    });
+    let filePath: string | null;
+    try {
+      // 系统保存对话框：由用户选择导出文件路径
+      filePath = await save({
+        title: "导出环境配置",
+        defaultPath: `environments-export-${new Date()
+          .toISOString()
+          .slice(0, 19)
+          .replace(/[:T]/g, "-")}.json`,
+        filters: [{ name: "JSON 配置文件", extensions: ["json"] }],
+      });
+    } catch (error) {
+      // 保存对话框不可用/权限异常时，落 store error 并抛给页面提示
+      set({ error: String(error) });
+      throw error;
+    }
     if (!filePath) {
       // 用户取消保存，不视为错误
       return null;

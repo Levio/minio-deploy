@@ -423,6 +423,17 @@ mod tests {
         assert!(err.contains("环境"), "错误信息应包含「环境」: {}", err);
     }
 
+    // T-1-a2 补充：写文件入口在空选择时同样报错，且不会留下空的导出文件。
+    #[test]
+    fn t1_a2_write_export_file_rejects_empty_selection() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("empty-export.json");
+
+        let err = write_export_file(&[], &file_path).expect_err("空选择写文件必须返回错误");
+        assert!(err.contains("环境"), "错误信息应包含「环境」: {}", err);
+        assert!(!file_path.exists(), "空选择不应创建导出文件");
+    }
+
     // T-1-a3：按 1 个环境 id 选中的环境写入临时文件，读回后可解析且只含该环境。
     #[test]
     fn t1_a3_write_export_file_creates_parseable_json() {
@@ -595,6 +606,44 @@ mod tests {
         assert!(err.contains("配置"), "错误信息应包含「配置」: {}", err);
     }
 
+    // T-2 补充：预览只读——调用前后落盘配置逐字节不变，冲突/可新增项都不落地。
+    #[test]
+    fn t2_extra_preview_does_not_write_config() {
+        let dir = tempdir().unwrap();
+        let existing = sample_env("env-a", "环境A", "secret-a", "10.1.1.1", 9000);
+        let service = service_with_environments(&dir, vec![existing]);
+
+        let config_path = dir.path().join("config.json");
+        let before = fs::read_to_string(&config_path).expect("初始配置应已落盘");
+
+        let imported_a = sample_env(
+            "env-a-imported",
+            "环境A-导入",
+            "secret-a2",
+            "10.1.1.1",
+            9000,
+        );
+        let imported_b = sample_env("env-b", "环境B", "secret-b", "10.1.1.2", 9000);
+        let json = serialize_export_payload(&[imported_a, imported_b]).expect("导入数据应能序列化");
+
+        let preview = preview_import_config(&service, &json).expect("预览应成功");
+        assert_eq!(preview.conflicts.len(), 1, "A' 应被识别为冲突");
+        assert_eq!(preview.environments.len(), 1, "B 应为可新增项");
+
+        let after = fs::read_to_string(&config_path).expect("预览后配置应仍存在");
+        assert_eq!(after, before, "预览不应改写落盘配置");
+
+        let config = service.load_config().expect("应能加载配置");
+        assert_eq!(config.environments.len(), 1, "预览不应新增环境");
+        let a = config.environments.get("env-a").expect("原环境应保留");
+        assert_eq!(a.name, "环境A", "预览不应覆盖原环境 name");
+        assert_eq!(a.updated_at, "2026-01-01T00:00:00Z", "预览不应更新原环境");
+        assert!(
+            !config.environments.contains_key("env-b"),
+            "预览不应把可新增项直接写入配置"
+        );
+    }
+
     /// 按 id 取已加载配置里的环境（不存在则 panic）。
     fn loaded_env(service: &ConfigService, id: &str) -> EnvironmentConfig {
         service
@@ -644,6 +693,11 @@ mod tests {
         assert_eq!(
             a.minio.access_key, "access-key-a-imported",
             "minio.access_key 应换成导入项的值"
+        );
+        assert_eq!(
+            a.description,
+            Some("导入后的描述".to_string()),
+            "description 应换成导入项的值"
         );
         assert_eq!(a.minio.secret_key, "secret-a2", "密钥应换成导入项的值");
         assert_eq!(
@@ -713,10 +767,11 @@ mod tests {
     #[test]
     fn t3_a3_apply_regenerates_id_when_id_collides_but_host_differs() {
         let dir = tempdir().unwrap();
-        let existing = sample_env("env-dup", "原环境", "secret-old", "10.4.4.4", 9000);
+        let existing = sample_env("env-a", "原环境", "secret-old", "10.4.4.4", 9000);
         let service = service_with_environments(&dir, vec![existing]);
+        let before = service.load_config().unwrap().environments.len();
 
-        let imported = sample_env("env-dup", "导入同名环境", "secret-new", "10.4.4.5", 9000);
+        let imported = sample_env("env-a", "导入同名环境", "secret-new", "10.4.4.5", 9000);
         let json = serialize_export_payload(&[imported]).expect("导入数据应能序列化");
 
         let result = apply_import_config(&service, &json, &[]).expect("导入应成功");
@@ -724,22 +779,30 @@ mod tests {
         assert_eq!(result.overwritten, 0, "host 不同不应视为冲突覆盖");
 
         let config = service.load_config().expect("应能重新加载配置");
-        assert_eq!(config.environments.len(), 2, "应并存原环境与重生成 id 的新环境");
+        assert_eq!(
+            config.environments.len(),
+            before + 1,
+            "应并存原环境与重生成 id 的新环境（数量 +1）"
+        );
 
         let original = config
             .environments
-            .get("env-dup")
+            .get("env-a")
             .expect("原环境 id 应保留");
         assert_eq!(original.name, "原环境", "原环境 name 不应被替换");
         assert_eq!(original.minio.host, "10.4.4.4");
+        assert_eq!(
+            original.minio.secret_key, "secret-old",
+            "原环境 minio.secret_key 不应被替换"
+        );
 
         let new_entries: Vec<&EnvironmentConfig> = config
             .environments
             .values()
-            .filter(|env| env.id != "env-dup")
+            .filter(|env| env.id != "env-a")
             .collect();
         assert_eq!(new_entries.len(), 1, "应有且仅有 1 条重生成 id 的新环境");
-        assert_ne!(new_entries[0].id, "env-dup", "新环境 id 必须重新生成");
+        assert_ne!(new_entries[0].id, "env-a", "新环境 id 必须重新生成");
         assert_eq!(new_entries[0].name, "导入同名环境");
         assert_eq!(new_entries[0].minio.host, "10.4.4.5");
         assert_eq!(new_entries[0].minio.secret_key, "secret-new");
@@ -770,5 +833,83 @@ mod tests {
         assert_eq!(result.skipped, 0);
         let a = loaded_env(&service, "env-a");
         assert_eq!(a.name, "环境A-导入", "按现有环境 id 勾选也应覆盖");
+    }
+
+    // T-6-a1 兼容回归：旧的单环境 JSON（顶层直接是 EnvironmentConfig、无 format 字段）
+    // 不仅能预览，也能完整走导入落盘，id/secret_key/主机端口原样保留。
+    #[test]
+    fn t6_a1_legacy_single_environment_json_applies_without_field_loss() {
+        let dir = tempdir().unwrap();
+        let service = service_with_environments(&dir, vec![]);
+
+        let env = sample_env("env-legacy", "旧环境", "secret-legacy", "10.6.6.6", 9000);
+        let json = serde_json::to_string_pretty(&env).expect("单环境 JSON 应能序列化");
+        assert!(!json.contains("\"format\""), "旧格式不应含 format 字段");
+
+        let preview = preview_import_config(&service, &json).expect("旧格式应能预览");
+        assert_eq!(preview.environments.len(), 1);
+        assert!(preview.invalid.is_empty(), "旧格式单环境应通过校验");
+
+        let result = apply_import_config(&service, &json, &[]).expect("旧格式应能导入");
+        assert_eq!(result.added, 1);
+        assert_eq!(result.overwritten, 0);
+        assert_eq!(result.skipped, 0);
+
+        let loaded = loaded_env(&service, "env-legacy");
+        assert_eq!(loaded.name, "旧环境");
+        assert_eq!(loaded.minio.host, "10.6.6.6");
+        assert_eq!(loaded.minio.port, 9000);
+        assert_eq!(
+            loaded.minio.secret_key, "secret-legacy",
+            "旧格式导入应原样保留 secret_key"
+        );
+    }
+
+    // T-6-a2 兼容回归：整个 AppConfig JSON（environments 为对象）可一次性预览并导入
+    // 全部环境，不会被当成单环境或报格式错误。
+    #[test]
+    fn t6_a2_legacy_app_config_json_applies_all_environments() {
+        let dir = tempdir().unwrap();
+        let service = service_with_environments(&dir, vec![]);
+
+        let mut legacy = AppConfig::default();
+        for env in [
+            sample_env("env-a2a", "环境A2", "secret-a2a", "10.7.7.1", 9000),
+            sample_env("env-a2b", "环境B2", "secret-b2b", "10.7.7.2", 9001),
+        ] {
+            legacy.environments.insert(env.id.clone(), env);
+        }
+        let json = serde_json::to_string_pretty(&legacy).expect("AppConfig JSON 应能序列化");
+        assert!(
+            json.contains("\"environments\""),
+            "整体配置应把 environments 序列化为对象"
+        );
+
+        let preview = preview_import_config(&service, &json).expect("整体配置应能预览");
+        assert_eq!(preview.environments.len(), 2);
+        assert!(preview.conflicts.is_empty(), "空配置下不应有冲突");
+        assert!(preview.invalid.is_empty(), "整体配置中的环境应全部合法");
+
+        let result = apply_import_config(&service, &json, &[]).expect("整体配置应能导入");
+        assert_eq!(result.added, 2);
+        assert_eq!(result.overwritten, 0);
+        assert_eq!(result.skipped, 0);
+
+        let config = service.load_config().expect("应能重新加载配置");
+        assert_eq!(config.environments.len(), 2);
+        let a = config
+            .environments
+            .get("env-a2a")
+            .expect("env-a2a 应已导入");
+        assert_eq!(a.minio.host, "10.7.7.1");
+        assert_eq!(a.minio.port, 9000);
+        assert_eq!(a.minio.secret_key, "secret-a2a");
+        let b = config
+            .environments
+            .get("env-a2b")
+            .expect("env-a2b 应已导入");
+        assert_eq!(b.minio.host, "10.7.7.2");
+        assert_eq!(b.minio.port, 9001);
+        assert_eq!(b.minio.secret_key, "secret-b2b");
     }
 }
