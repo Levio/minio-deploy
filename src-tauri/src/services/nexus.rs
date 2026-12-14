@@ -126,6 +126,47 @@ fn split_artifact_tokens(file_name: &str) -> (Vec<String>, String, String) {
     (tokens, semver, build)
 }
 
+/// 把分支/Tag 与版号拼成部署版本号：`main` + `2` → `main-2`。
+///
+/// 分支为空只用版号；版号为空只用分支；两者皆空返回空串。
+pub fn compose_deploy_version(branch: &str, build: &str) -> String {
+    let branch = branch.trim();
+    let build = build.trim();
+    match (branch.is_empty(), build.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => build.to_string(),
+        (false, true) => branch.to_string(),
+        (false, false) => format!("{}-{}", branch, build),
+    }
+}
+
+/// 从制品文件名推断「分支-版号」，如 `...main-1.0.0-2.tar` → `main-2`。
+///
+/// `version_dir_parent` 是资产路径中「版本目录」的父目录名：文件名去掉
+/// semver/版号后的剩余部分与它相同时，说明文件名里没有分支
+/// （如 `.../aseit-magnet-usekit/7/aseit-magnet-usekit-7.tar` → `7`）。
+/// 解析不出版号（无纯数字末段）时返回 `None`，调用方回退到路径末级目录。
+pub fn deploy_version_from_file_name(
+    file_name: &str,
+    version_dir_parent: Option<&str>,
+) -> Option<String> {
+    let (tokens, _semver, build) = split_artifact_tokens(file_name);
+    if build.is_empty() || tokens.is_empty() {
+        return None;
+    }
+
+    let parent = version_dir_parent.unwrap_or("").trim();
+    let tokens_joined = tokens.join("-");
+    let no_branch = !parent.is_empty() && parent.eq_ignore_ascii_case(&tokens_joined);
+
+    if no_branch || tokens.len() < 2 {
+        return Some(compose_deploy_version("", &build));
+    }
+
+    let branch = tokens.last().map(String::as_str).unwrap_or_default();
+    Some(compose_deploy_version(branch, &build))
+}
+
 /// 为一组制品解析包名、分支与版号。
 ///
 /// 规则：文件名形如 `<包名>-<分支>-<semver>-<build>.<ext>`（如
@@ -1127,5 +1168,33 @@ mod tests {
 
         // ⑥ 空关键词不过滤（用户清空搜索框时展示全部）
         assert_eq!(filter_assets(&all, "   ").len(), all.len());
+    }
+
+    #[test]
+    fn compose_deploy_version_cases() {
+        assert_eq!(compose_deploy_version("main", "2"), "main-2");
+        assert_eq!(compose_deploy_version("v2.0.0", "3"), "v2.0.0-3");
+        assert_eq!(compose_deploy_version("dev-animation", "1"), "dev-animation-1");
+        assert_eq!(compose_deploy_version("", "2"), "2");
+        assert_eq!(compose_deploy_version("main", ""), "main");
+        assert_eq!(compose_deploy_version(" ", " "), "");
+    }
+
+    #[test]
+    fn deploy_version_from_file_name_uses_branch_and_build() {
+        assert_eq!(
+            deploy_version_from_file_name(
+                "aseit-magnet-usekit-main-1.0.0-2.tar",
+                Some("aseit-magnet-usekit-main-1.0.0")
+            ),
+            Some("main-2".to_string())
+        );
+        assert_eq!(
+            deploy_version_from_file_name(
+                "aseit-magnet-usekit-7.tar",
+                Some("aseit-magnet-usekit")
+            ),
+            Some("7".to_string())
+        );
     }
 }

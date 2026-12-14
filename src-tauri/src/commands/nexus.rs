@@ -8,7 +8,8 @@ use crate::models::deploy::{DeployAction, DeployVersion};
 use crate::models::nexus::NexusAsset;
 use crate::services::minio::MinioService;
 use crate::services::nexus::{
-    build_http_client, encode_path, normalize_base_url, parse_asset_path, NexusService,
+    build_http_client, deploy_version_from_file_name, encode_path, normalize_base_url,
+    parse_asset_path, NexusService,
 };
 use crate::utils::archive;
 
@@ -183,11 +184,27 @@ fn resolve_asset_identity(
         .filter(|value| !value.is_empty())
     {
         Some(version) => version.to_string(),
-        // 未填版本时取资产路径末级目录；只拿到 downloadUrl 时同样从 URL 路径解析
-        None => match asset_path.or(download_url) {
-            Some(path) => parse_asset_path(strip_query(path))?.version,
-            None => return Err(format!("无法从资产路径解析版本号: {}", file_name)),
-        },
+        // 未填版本时优先从文件名推断「分支-版号」；解析不出分支时回退路径末级目录
+        None => {
+            let path = asset_path.or(download_url);
+            // 资产路径形如 .../<包名>-<分支>-<semver>/<版号>/<文件名>：
+            // 取「版本目录」的父目录名，用于识别文件名中没有分支的情况。
+            let version_dir_parent = path.and_then(|raw| {
+                let cleaned = strip_query(raw).trim_end_matches('/');
+                let mut segments = cleaned.rsplit('/');
+                let _file = segments.next()?;
+                let _version_dir = segments.next()?;
+                segments.next()
+            });
+
+            match deploy_version_from_file_name(&file_name, version_dir_parent) {
+                Some(inferred) if !inferred.is_empty() => inferred,
+                _ => match path {
+                    Some(path) => parse_asset_path(strip_query(path))?.version,
+                    None => return Err(format!("无法从资产路径解析版本号: {}", file_name)),
+                },
+            }
+        }
     };
 
     Ok((version, file_name))
@@ -571,11 +588,26 @@ mod tests {
         "com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar";
 
     #[test]
-    fn deploy_identity_defaults_version_to_last_directory() {
+    fn deploy_identity_defaults_to_branch_and_build() {
         let (version, file_name) =
             resolve_asset_identity(Some(SAMPLE_ASSET_PATH), None, None).unwrap();
-        assert_eq!(version, "45");
+        assert_eq!(version, "dev-45");
         assert_eq!(file_name, "aseit-magnet-usekit-dev-1.0.0-45.tar");
+    }
+
+    #[test]
+    fn deploy_identity_composes_main_branch() {
+        let path = "com/aseit/aseit-magnet-usekit-main-1.0.0/2/aseit-magnet-usekit-main-1.0.0-2.tar";
+        let (version, file_name) = resolve_asset_identity(Some(path), None, None).unwrap();
+        assert_eq!(version, "main-2");
+        assert_eq!(file_name, "aseit-magnet-usekit-main-1.0.0-2.tar");
+    }
+
+    #[test]
+    fn deploy_identity_falls_back_to_version_dir_without_branch() {
+        let path = "com/aseit/aseit-magnet-usekit/7/aseit-magnet-usekit-7.tar";
+        let (version, _) = resolve_asset_identity(Some(path), None, None).unwrap();
+        assert_eq!(version, "7");
     }
 
     #[test]
@@ -592,7 +624,7 @@ mod tests {
             SAMPLE_ASSET_PATH
         );
         let (version, file_name) = resolve_asset_identity(None, Some(&url), None).unwrap();
-        assert_eq!(version, "45");
+        assert_eq!(version, "dev-45");
         assert_eq!(file_name, "aseit-magnet-usekit-dev-1.0.0-45.tar");
     }
 

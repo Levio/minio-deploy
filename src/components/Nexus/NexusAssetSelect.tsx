@@ -164,7 +164,9 @@ const NexusAssetSelect: React.FC<Props> = ({
     if (!selected) return;
     form.setFieldsValue({
       packageName: packageName || selected.package_name || "",
-      version: selected.version,
+      version: selected.branch
+        ? `${selected.branch}-${selected.version}`
+        : selected.version,
       description: "",
     });
   }, [selected, packageName, form]);

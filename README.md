@@ -140,8 +140,8 @@ Nexus 未配置」状态标签），字段如下：
 3. 关键词默认填当前功能包 key（可修改），支持搜索 / 刷新；列表按 **分支/Tag** 筛选，
    再按 **版号**（文件名末段的构建号）选择：每行展示分支/Tag、版号、包名、文件名、大小、
    更新时间，最新版本在前。
-4. 选中一条资产后确认：包名为当前功能包，版本默认取文件名里的版号（如 `2`，可改），
-   描述可选。
+4. 选中一条资产后确认：包名为当前功能包，版本默认取**分支-版号**（如 `main-2`、
+   `v2.0.0-3`；样例 `...dev-1.0.0-45.tar` 为 `dev-45`），可手动修改，描述可选。
 5. 确认后自动完成：下载到临时目录 → 解压（`.tar` / `.tar.gz` / `.tgz` / `.zip`）→
    上传解压目录到 `static` 桶并写 zip 到 `zip` 桶 → 写入版本记录与最新版本。
 6. 部署来源记为 **Nexus**（`DeployAction::Nexus`，版本表格 Tag 显示「Nexus」）。
@@ -179,7 +179,7 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 对应关系：仓库名为 `aseit-magnet-usekit`，路径前缀为 `com/aseit`，资产相对路径为
 `com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar`，
 文件名为 `aseit-magnet-usekit-dev-1.0.0-45.tar`，解析结果为包名 `aseit-magnet-usekit`、
-分支 `dev`、semver `1.0.0`、版号 `45`。这条样例路径
+分支 `dev`、semver `1.0.0`、版号 `45`；部署版本号默认为 `dev-45`（分支-版号）。这条样例路径
 能被「从 Nexus 选择版本」列表正确列出并选中。
 
 ## 开发指南
