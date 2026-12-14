@@ -67,8 +67,8 @@ pub async fn test_nexus_connection(nexus: NexusConfig) -> Result<String, String>
 
 /// 校验 Nexus 配置是否可用（未配置时返回明确提示，供前端展示）
 fn ensure_nexus_configured(config: &NexusConfig) -> Result<(), String> {
-    if config.base_url.trim().is_empty() || config.repository.trim().is_empty() {
-        return Err("请先配置 Nexus（地址与仓库名不能为空）".to_string());
+    if config.base_url.trim().is_empty() {
+        return Err("请先配置 Nexus（地址不能为空）".to_string());
     }
     Ok(())
 }
@@ -119,16 +119,19 @@ pub async fn search_nexus_assets(
     let keyword = keyword.unwrap_or_default();
     let mut assets = service.search_assets(&keyword).await?;
 
-    // 补全下载地址，供后续下载部署命令直接使用
+    // 优先使用 Nexus 返回的完整 downloadUrl（跨仓库搜索时仓库名未知）；
+    // 缺失且配置了仓库名时，再按 <base>/repository/<repo>/<path> 兜底拼接。
     let base = config.base_url.trim().trim_end_matches('/');
     let repository = config.repository.trim();
     for asset in assets.iter_mut() {
-        asset.download_url = format!(
-            "{}/repository/{}/{}",
-            base,
-            repository,
-            encode_path(&asset.path)
-        );
+        if asset.download_url.trim().is_empty() && !repository.is_empty() {
+            asset.download_url = format!(
+                "{}/repository/{}/{}",
+                base,
+                repository,
+                encode_path(&asset.path)
+            );
+        }
     }
 
     // 最新发布的版本排在前面（Nexus 的 lastModified 为 ISO 时间字符串）
@@ -195,7 +198,10 @@ fn build_download_url(config: &NexusConfig, asset_path: &str) -> Result<String, 
     let base = normalize_base_url(&config.base_url)?;
     let repository = config.repository.trim();
     if repository.is_empty() {
-        return Err("Nexus 仓库名不能为空，请先配置 Nexus".to_string());
+        return Err(
+            "缺少下载地址：请填写 Nexus 仓库名，或从搜索结果里带 downloadUrl 的制品部署"
+                .to_string(),
+        );
     }
     let encoded_path = encode_path(asset_path);
     if encoded_path.is_empty() {
@@ -554,11 +560,11 @@ mod tests {
     }
 
     #[test]
-    fn missing_repository_returns_configure_prompt() {
+    #[test]
+    fn repository_is_optional_for_cross_repository_search() {
         let mut config = nexus_config();
         config.repository = String::new();
-        let err = ensure_nexus_configured(&config).unwrap_err();
-        assert!(err.contains("请先配置 Nexus"), "err = {}", err);
+        assert!(ensure_nexus_configured(&config).is_ok());
     }
 
     const SAMPLE_ASSET_PATH: &str =

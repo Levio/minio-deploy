@@ -123,11 +123,11 @@ src-tauri/src/
 Nexus 未配置」状态标签），字段如下：
 
 - **Nexus 地址**：如 `https://nexus.xxx.cn`（不要带 `/service/rest` 等接口路径）
-- **仓库名**：如 `aseit-magnet-usekit`
-- **路径前缀**：可选，如 `com/aseit`，用于缩小搜索范围
-- **CA 证书路径**：可选。公司内网 Nexus 用自签/内部 CA 且系统未信任时，填 PEM/DER 文件路径
-  （如 `/Users/me/.tauri/aseit-root-ca.pem`）；留空使用系统信任库
+- **CA 证书路径**：可选。系统已信任公司 CA 时**留空即可**（走系统信任库）；未信任时
+  填 PEM/DER 文件路径（如 `/Users/me/.tauri/aseit-root-ca.pem`），此时走 rustls 内置校验
 - **用户名 / 密码**：可选，留空即匿名访问；密码由 `ConfigService` 以 AES-GCM 加密存储
+- **高级选项（可选）**：仓库名（留空 = 跨仓库搜索，结果过多时填写可显著加速）、
+  路径前缀（如 `com/aseit`，用于缩小搜索范围）
 
 弹窗内「测试连接」会调用 `/service/rest/v1/status` 并返回明确结果，例如
 `Nexus 连接成功（HTTP 200）`；失败时提示包含 HTTP 状态码（如
@@ -137,18 +137,19 @@ Nexus 未配置」状态标签），字段如下：
 
 1. 在环境列表页对目标环境点击「升级功能包」，打开上传抽屉。
 2. 点击抽屉内的「从 Nexus 选择版本」（未配置 Nexus 时提示「请先配置 Nexus」）。
-3. 关键词默认填当前功能包 key（可修改），支持搜索 / 刷新；列表展示文件名、相对路径、
-   大小、更新时间，按更新时间倒序。
-4. 选中一条资产后确认：包名为当前功能包，版本默认取资产末级目录（样例为 `45`，可改），
+3. 关键词默认填当前功能包 key（可修改），支持搜索 / 刷新；列表按 **分支/Tag** 筛选，
+   再按 **版号**（文件名末段的构建号）选择：每行展示分支/Tag、版号、包名、文件名、大小、
+   更新时间，最新版本在前。
+4. 选中一条资产后确认：包名为当前功能包，版本默认取文件名里的版号（如 `2`，可改），
    描述可选。
 5. 确认后自动完成：下载到临时目录 → 解压（`.tar` / `.tar.gz` / `.tgz` / `.zip`）→
    上传解压目录到 `static` 桶并写 zip 到 `zip` 桶 → 写入版本记录与最新版本。
 6. 部署来源记为 **Nexus**（`DeployAction::Nexus`，版本表格 Tag 显示「Nexus」）。
 
 下载 / 解压 / 上传失败时会恢复按钮状态并提示具体原因（错误信息包含 HTTP 状态或失败原因，
-不 panic）。搜索接口为 `/service/rest/v1/search/assets?repository=<repo>`，跟随
-`continuationToken` 分页，单页请求超时 15 秒、最多 20 页；Nexus 相关逻辑全部是
-Tauri command，不引入新的后端服务。
+不 panic）。搜索接口为 `/service/rest/v1/search/assets`：配置了仓库名时带
+`repository=<repo>`，留空时跨仓库搜索（`format=raw`）；跟随 `continuationToken` 分页，
+单页请求超时 15 秒、最多 60 页；Nexus 相关逻辑全部是 Tauri command，不引入新的后端服务。
 
 ### 搜索匹配规则
 
@@ -177,7 +178,8 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 
 对应关系：仓库名为 `aseit-magnet-usekit`，路径前缀为 `com/aseit`，资产相对路径为
 `com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar`，
-文件名为 `aseit-magnet-usekit-dev-1.0.0-45.tar`，版本取末级目录 `45`。这条样例路径
+文件名为 `aseit-magnet-usekit-dev-1.0.0-45.tar`，解析结果为包名 `aseit-magnet-usekit`、
+分支 `dev`、semver `1.0.0`、版号 `45`。这条样例路径
 能被「从 Nexus 选择版本」列表正确列出并选中。
 
 ## 开发指南

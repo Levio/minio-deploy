@@ -128,26 +128,27 @@ const UploadDrawer: React.FC<Props> = ({ env, config, pkgName, onClose }) => {
             }
           />
         </div>
-        <div className="flex justify-baseline pl-24">
+        <div className="pl-24 flex flex-col gap-3">
+          <div className="flex gap-4">
+            <Button
+              loading={uploading}
+              color="default"
+              variant="solid"
+              onClick={() => handleUploadFolder()}
+            >
+              上传文件夹
+            </Button>
+            <Button
+              loading={uploading}
+              color="default"
+              variant="solid"
+              onClick={() => handleUploadZip()}
+            >
+              上传ZIP包
+            </Button>
+          </div>
           <Button
-            className="mr-4"
-            loading={uploading}
-            color="default"
-            variant="solid"
-            onClick={() => handleUploadFolder()}
-          >
-            上传文件夹
-          </Button>
-          <Button
-            loading={uploading}
-            color="default"
-            variant="solid"
-            onClick={() => handleUploadZip()}
-          >
-            上传ZIP包
-          </Button>
-          <Button
-            className="ml-4"
+            className="w-full"
             color="cyan"
             variant="solid"
             onClick={handleOpenNexus}

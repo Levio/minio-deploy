@@ -14,16 +14,20 @@ export const normalizeNexusKeyword = (value: string): string =>
  * 关键词为空时视为不限制（返回 true），方便用户清空搜索框查看全部制品。
  */
 export const matchesNexusKeyword = (
-  asset: Pick<NexusAsset, "path" | "file_name" | "version">,
+  asset: Pick<NexusAsset, "path" | "file_name" | "version" | "branch" | "package_name">,
   keyword: string
 ): boolean => {
   const needle = normalizeNexusKeyword(keyword);
   if (!needle) {
     return true;
   }
-  return [asset.path, asset.file_name, asset.version].some((candidate) =>
-    normalizeNexusKeyword(candidate).includes(needle)
-  );
+  return [
+    asset.path,
+    asset.file_name,
+    asset.version,
+    asset.branch,
+    asset.package_name,
+  ].some((candidate) => normalizeNexusKeyword(candidate).includes(needle));
 };
 
 /**

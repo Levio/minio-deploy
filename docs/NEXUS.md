@@ -36,9 +36,9 @@ Nexus 未配置」状态标签）。弹窗内表单字段如下：
 | 字段 | 必填 | 说明 | 示例 |
 | --- | --- | --- | --- |
 | Nexus 地址 | 是 | 仅 `http://` 或 `https://` 开头，不要带 `/service/rest` 等接口路径 | `https://nexus.xxx.cn` |
-| 仓库名 | 是 | 制品所在仓库名，用于拼接 `/repository/<仓库名>/...` 下载地址 | `aseit-magnet-usekit` |
-| 路径前缀 | 否 | 缩小搜索范围；留空表示搜索整个仓库 | `com/aseit` |
-| CA 证书路径 | 否 | 内部 Nexus 用自签/内部 CA 且系统未信任时填写（PEM/DER）；留空使用系统信任库 | `~/.tauri/aseit-root-ca.pem` |
+| 仓库名（高级） | 否 | 留空 = 跨仓库搜索（依赖 Nexus 返回的 downloadUrl 下载）；结果过多或没有 browse 权限时填写 | `aseit-magnet-usekit` |
+| 路径前缀（高级） | 否 | 缩小搜索范围；留空表示不限制 | `com/aseit` |
+| CA 证书路径 | 否 | 系统已信任公司 CA 时**留空即可**（走系统信任库）；未信任时填 PEM/DER 路径，此时走 rustls 内置校验 | `~/.tauri/aseit-root-ca.pem` |
 | 用户名 | 否 | 留空即匿名访问 | `deploy-reader` |
 | 密码 | 否 | 与用户名配套；落盘时由 `ConfigService` 以 AES-GCM 加密 | `******` |
 
@@ -63,12 +63,12 @@ Nexus 未配置」状态标签）。弹窗内表单字段如下：
      `请先配置 Nexus（在环境列表页点击「Nexus 配置」）`，
      抽屉内同时显示黄色提示条：`请先配置 Nexus 后，才能从 Nexus 选择版本部署`。
 3. 弹窗内输入关键词后「搜索」/「刷新」：
-   - 关键词默认填当前功能包 key（可修改；清空表示只看路径前缀过滤结果）
-   - 列表展示：文件名、相对路径、大小、更新时间、解析出的版本
-   - 结果按更新时间倒序，最新发布的版本在最前
+   - 关键词默认填当前功能包 key（可修改；清空表示不限制关键词）
+   - 列表先按 **分支/Tag** 筛选（下拉），再按 **版号**（构建号）选择；同分支内版号倒序
+   - 每行展示：分支/Tag、版号、包名、文件名、大小、更新时间；文件名悬停可看完整路径
 4. 选中一行，点击确认，进入确认弹窗：
-   - **包名**：当前功能包，只读展示（沿用抽屉里选中的功能包）
-   - **版本**：默认取资产路径的末级目录（样例路径为 `45`），可手动修改（如 `46`）
+   - **包名**：当前功能包（升级场景只读；首次部署可编辑，默认取当前功能包或解析出的包名）
+   - **版本**：默认取文件名里的版号（如 `2`；样例 `...-45.tar` 为 `45`），可手动修改
    - **描述**：可选，写入版本记录
 5. 点击「确认部署」后依次执行：
    下载制品到系统临时目录 → 按扩展名解压 → 定位包根目录（优先含
@@ -91,26 +91,47 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 | 部分 | 值 |
 | --- | --- |
 | Nexus 地址（配置项） | `https://nexus.xxx.cn` |
-| 仓库名（配置项） | `aseit-magnet-usekit` |
+| 仓库名（高级配置项，可选） | `aseit-magnet-usekit` |
 | 路径前缀（配置项，可选） | `com/aseit` |
 | 资产相对路径（列表展示） | `com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar` |
 | 文件名（列表展示） | `aseit-magnet-usekit-dev-1.0.0-45.tar` |
-| 版本（默认值 = 末级目录） | `45` |
+| 版号（默认值 = 文件名末段） | `45` |
 
-下载地址的拼接规则是
-`<Nexus 地址>/repository/<仓库名>/<资产相对路径>`；
-上面这条样例路径能被「从 Nexus 选择版本」列表正确列出，并在确认弹窗里默认带出
-版本 `45` 与文件名 `aseit-magnet-usekit-dev-1.0.0-45.tar`。
+下载地址优先使用 Nexus 响应里的完整 `downloadUrl`；未返回时才按
+`<Nexus 地址>/repository/<仓库名>/<资产相对路径>` 兜底拼接（因此仓库名可以留空）。
+上面这条样例路径能被「从 Nexus 选择版本」列表正确列出，并解析为包名
+`aseit-magnet-usekit`、分支 `dev`、semver `1.0.0`、版号 `45`。
+
+### 文件名解析与分支分组
+
+Jenkins 制品按 `<包名>-<分支/Tag>-<semver>-<版号>.tar` 命名，例如：
+
+| 文件名 | 包名 | 分支/Tag | semver（忽略） | 版号 |
+| --- | --- | --- | --- | --- |
+| `aseit-magnet-usekit-main-1.0.0-2.tar` | aseit-magnet-usekit | main | 1.0.0 | 2 |
+| `aseit-magnet-usekit-dev-1.0.0-45.tar` | aseit-magnet-usekit | dev | 1.0.0 | 45 |
+| `aseit-magnet-usekit-dev-animation-1.0.0-1.tar` | aseit-magnet-usekit | dev-animation | 1.0.0 | 1 |
+| `aseit-magnet-usekit-v2.0.0-1.0.0-1.tar` | aseit-magnet-usekit | v2.0.0 | 1.0.0 | 1 |
+
+解析规则：去掉扩展名后从右往左拆「版号（纯数字）→ semver（分段数字）→ 分支」，
+包名优先用 Nexus 响应里的 `repository` 字段匹配（文件名以 `仓库名-` 开头时直接剥离），
+匹配不到时退化为「所有结果去掉版号/semver 后的公共前缀」。因此 `dev-animation`
+这类带连字符的分支不会被拆错。
 
 ## 5. 搜索接口与行为
 
-后端调用 Nexus REST：`/service/rest/v1/search/assets?repository=<repo>`。
+后端调用 Nexus REST：`/service/rest/v1/search/assets`。
 
+- 仓库名留空时省略 `repository` 参数，做跨仓库搜索并加 `format=raw`；填写仓库名时
+  只搜该仓库（更快）。
 - 分页：跟随响应中的 `continuationToken` 翻页，缺失即停止。
-- 上限：单页请求超时 15 秒；页数硬上限 20 页，超过返回
-  `Nexus 资产分页超过上限（20 页），请缩小关键词或路径前缀后重试`。
-- 过滤：先按「路径前缀」过滤，再在本地按关键词做匹配。关键词匹配不区分大小写，
-  且忽略 `-`、`_`、`.`、空白等分隔符（例如 `abc-d` 能命中 `abcd`，反之亦然）。
+- 上限：单页请求超时 15 秒；页数硬上限 60 页（约 3000 条），触顶返回
+  `Nexus 资产分页超过上限（60 页），请缩小关键词或路径前缀后重试`；
+  跨仓库结果过多时建议填写仓库名。
+- 下载地址优先取响应里的 `downloadUrl`，仓库名留空也能正常下载。
+- 过滤：先按「路径前缀」过滤，再解析文件名（包名/分支/版号），最后在本地按关键词匹配。
+  关键词匹配不区分大小写，且忽略 `-`、`_`、`.`、空白等分隔符（例如 `abc-d` 能命中
+  `abcd`，反之亦然）。
 - 列表只保留 `.tar` / `.tar.gz` / `.tgz` / `.zip` 制品，自动过滤 `.md5`、`.sha1` 等旁文件。
 - Nexus raw 仓库的 `search/assets` 响应不返回 `fileSize`，列表大小列显示 `-`；
   部署时以实际下载/打包后的文件大小写入版本记录。
@@ -143,7 +164,8 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 
 | 场景 | 提示内容（片段） |
 | --- | --- |
-| 未配置地址/仓库 | `请先配置 Nexus（地址与仓库名不能为空）` |
+| 未配置地址 | `请先配置 Nexus（地址不能为空）` |
+| 跨仓库结果缺少 downloadUrl | `缺少下载地址：请填写 Nexus 仓库名，或从搜索结果里带 downloadUrl 的制品部署` |
 | CA 证书读取/解析失败 | `读取 Nexus CA 证书失败: <路径>（<原因>）` / `解析 Nexus CA 证书失败: <路径>（…，需 PEM 或 DER 格式）` |
 | 搜索 HTTP 失败 | `Nexus 资产查询失败: HTTP <code> <reason>（<响应体摘要>）` |
 | 下载 HTTP 失败 | `下载 Nexus 制品失败: HTTP <code> <reason>（<响应体摘要>）` |
@@ -159,6 +181,8 @@ https://nexus.xxx.cn/repository/aseit-magnet-usekit/com/aseit/aseit-magnet-useki
 - 现有「本地上传文件夹 / 本地上传 ZIP / 回滚 / 复制 / 迁移」路径未改动；
   Nexus 部署只是把「解压后的目录」交给同一套上传与版本写入逻辑。
 - 不新增后端服务，也不新增数据库；配置仍在 `AppConfig`，版本记录仍在 MinIO。
+- 版本号默认取文件名的版号（构建号）；不同分支可能出现相同版号（如 main-2 与 dev-2），
+  部署到同一环境时会覆盖同名 zip，需保留两份时在确认弹窗里手动改版本号。
 - 密码只在保存时加密落盘，读取时由 `ConfigService` 解密；匿名时保持空字符串。
 - 临时下载与解压目录在命令结束时自动清理（成功或失败都会回收）。
 - 权限不足时优先确认：仓库名是否正确、账号是否有该仓库的 browse/read 权限、

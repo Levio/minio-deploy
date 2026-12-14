@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Button, Form, Input, message } from "antd";
+import { Button, Collapse, Form, Input, message } from "antd";
 import { NexusConfig } from "@/types/config";
 import { useConfigStore } from "@/store/configStore";
 
@@ -39,11 +39,10 @@ export const normalizeNexusConfig = (
   password: values?.password || "",
 });
 
-/** 是否已配置到足以搜索 Nexus 资产（地址与仓库名为必填项） */
+/** 是否已配置到足以搜索 Nexus 资产（只需地址；仓库名留空表示跨仓库搜索） */
 export const isNexusConfigured = (
   nexus?: NexusConfig | null
-): boolean =>
-  Boolean(nexus?.base_url?.trim() && nexus?.repository?.trim());
+): boolean => Boolean(nexus?.base_url?.trim());
 
 /** 把 antd 表单校验失败与真实调用失败区分开，避免把 errorFields 显示成 [object Object] */
 const isFormValidateError = (error: unknown): boolean =>
@@ -125,29 +124,41 @@ const NexusConfigForm: React.FC<NexusConfigFormProps> = ({
       </Form.Item>
 
       <Form.Item
-        name="repository"
-        label="仓库名"
-        rules={[{ required: true, message: "请输入 Nexus 仓库名" }]}
-        tooltip="Nexus 中的仓库名，例如 aseit-magnet-usekit"
-      >
-        <Input placeholder="如: aseit-magnet-usekit" allowClear />
-      </Form.Item>
-
-      <Form.Item
-        name="path_prefix"
-        label="路径前缀"
-        tooltip="可选，用于缩小搜索范围，例如 com/aseit；留空表示搜索整个仓库"
-      >
-        <Input placeholder="可选，如: com/aseit" allowClear />
-      </Form.Item>
-
-      <Form.Item
         name="ca_cert_path"
         label="CA 证书路径"
-        tooltip="可选。公司内网 Nexus 用自签/内部 CA 且系统未信任时，填 PEM 或 DER 文件路径；留空使用系统信任库"
+        tooltip="可选。系统已信任公司 CA 时留空即可；未信任时填 PEM 或 DER 文件路径"
       >
         <Input placeholder="可选，如 /Users/me/.tauri/aseit-root-ca.pem" allowClear />
       </Form.Item>
+
+      <Collapse
+        ghost
+        className="mb-2"
+        items={[
+          {
+            key: "advanced",
+            label: "高级选项（可选）",
+            children: (
+              <>
+                <Form.Item
+                  name="repository"
+                  label="仓库名"
+                  tooltip="留空 = 跨仓库搜索（需要账号有 browse 权限）；结果过多时填写可显著加速"
+                >
+                  <Input placeholder="可选，如 aseit-magnet-usekit" allowClear />
+                </Form.Item>
+                <Form.Item
+                  name="path_prefix"
+                  label="路径前缀"
+                  tooltip="可选，用于缩小搜索范围，例如 com/aseit；留空表示不限制"
+                >
+                  <Input placeholder="可选，如 com/aseit" allowClear />
+                </Form.Item>
+              </>
+            ),
+          },
+        ]}
+      />
 
       <Form.Item
         name="username"

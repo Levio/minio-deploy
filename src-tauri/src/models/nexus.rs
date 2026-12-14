@@ -18,4 +18,16 @@ pub struct NexusAsset {
     pub last_modified: String,
     /// 从资产路径末级目录解析出的版本号，如 `45`
     pub version: String,
+    /// 从文件名解析出的包名（如 `aseit-magnet-usekit`），解析不出时为空
+    #[serde(default)]
+    pub package_name: String,
+    /// 从文件名解析出的分支或 Tag（如 `main` / `dev` / `dev-animation` / `v2.0.0`）
+    #[serde(default)]
+    pub branch: String,
+    /// 从文件名解析出的语义化版本段（如 `1.0.0`），当前仅展示，不参与版本选择
+    #[serde(default)]
+    pub semver: String,
+    /// Nexus 响应里的所属仓库名；跨仓库搜索时用于解析包名，也便于用户辨认来源
+    #[serde(default)]
+    pub repository: String,
 }

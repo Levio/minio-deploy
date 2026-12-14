@@ -14,8 +14,10 @@ pub const NEXUS_SEARCH_ASSETS_PATH: &str = "/service/rest/v1/search/assets";
 /// 单次 HTTP 请求超时时间（秒）
 pub const NEXUS_REQUEST_TIMEOUT_SECS: u64 = 15;
 
-/// 分页上限，避免仓库异常返回无限 continuationToken 时无限拉取
-pub const MAX_SEARCH_PAGES: usize = 20;
+/// 分页上限，避免仓库异常返回无限 continuationToken 时无限拉取。
+/// 未配置仓库名时是跨仓库搜索，结果更多，因此上限放宽到 60 页（约 3000 条）；
+/// 触顶时给出「填写仓库名/路径前缀」的明确提示。
+pub const MAX_SEARCH_PAGES: usize = 60;
 
 /// 从资产相对路径解析出的版本与文件名
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +65,156 @@ pub fn parse_asset_path(path: &str) -> Result<ParsedAssetPath, String> {
     parse_asset_version(path)
 }
 
+
+/// 从制品文件名解析出的包名 / 分支 / 版号信息。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ArtifactName {
+    pub package_name: String,
+    pub branch: String,
+    pub semver: String,
+    pub build: String,
+}
+
+/// 去掉压缩包扩展名（大小写不敏感），返回文件名主体。
+fn strip_archive_extension(file_name: &str) -> String {
+    let lower = file_name.to_ascii_lowercase();
+    for ext in [".tar.gz", ".tgz", ".tar", ".zip"] {
+        if lower.ends_with(ext) {
+            return file_name[..file_name.len() - ext.len()].to_string();
+        }
+    }
+    file_name.to_string()
+}
+
+fn is_build_token(token: &str) -> bool {
+    !token.is_empty() && token.chars().all(|ch| ch.is_ascii_digit())
+}
+
+/// 仅把形如 `1.0.0` / `2.0` 的分段数字视为 semver，单个数字留给 build。
+fn is_semver_token(token: &str) -> bool {
+    let mut segments = 0usize;
+    for part in token.split('.') {
+        if part.is_empty() || !part.chars().all(|ch| ch.is_ascii_digit()) {
+            return false;
+        }
+        segments += 1;
+    }
+    segments >= 2
+}
+
+/// 拆分文件名主体：`<包名>-<分支>-<semver>-<build>.<ext>`
+/// 返回（包名+分支的 token 列表, semver, build）。
+fn split_artifact_tokens(file_name: &str) -> (Vec<String>, String, String) {
+    let stem = strip_archive_extension(file_name);
+    let mut tokens: Vec<String> = stem
+        .split('-')
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+        .collect();
+
+    let build = if tokens.last().map(|token| is_build_token(token)).unwrap_or(false) {
+        tokens.pop().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let semver = if tokens.last().map(|token| is_semver_token(token)).unwrap_or(false) {
+        tokens.pop().unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    (tokens, semver, build)
+}
+
+/// 为一组制品解析包名、分支与版号。
+///
+/// 规则：文件名形如 `<包名>-<分支>-<semver>-<build>.<ext>`（如
+/// `aseit-magnet-usekit-main-1.0.0-2.tar`）。包名取「去掉 semver/build 后
+/// 所有文件名的公共前缀」，这样 `dev-animation` 这类带连字符的分支不会被拆错；
+/// 公共前缀等于整个剩余部分（例如结果里只有同一分支持续构建）时，退化为
+/// 「最后一段是分支/Tag」，保证仍能按分支分组。
+pub fn annotate_artifact_names(assets: &mut [NexusAsset]) {
+    if assets.is_empty() {
+        return;
+    }
+
+    let parts: Vec<(Vec<String>, String, String)> = assets
+        .iter()
+        .map(|asset| split_artifact_tokens(&asset.file_name))
+        .collect();
+
+    // 公共 token 前缀（大小写不敏感比较，输出沿用第一条的实际写法）
+    let mut common: Vec<String> = parts[0].0.clone();
+    for (tokens, _, _) in parts.iter().skip(1) {
+        let mut len = 0;
+        while len < common.len()
+            && len < tokens.len()
+            && common[len].eq_ignore_ascii_case(&tokens[len])
+        {
+            len += 1;
+        }
+        common.truncate(len);
+    }
+
+    for (asset, (tokens, semver, build)) in assets.iter_mut().zip(parts) {
+        let repository_tokens: Vec<&str> = asset
+            .repository
+            .split('-')
+            .filter(|part| !part.is_empty())
+            .collect();
+        let repository_prefix_matches = !repository_tokens.is_empty()
+            && tokens.len() >= repository_tokens.len()
+            && tokens
+                .iter()
+                .zip(repository_tokens.iter())
+                .all(|(token, part)| token.eq_ignore_ascii_case(part));
+
+        let (package_name, branch) = if repository_prefix_matches {
+            // 文件名以「仓库名-」开头时，仓库名就是包名（如 aseit-magnet-usekit-main-...）
+            (
+                asset.repository.clone(),
+                tokens[repository_tokens.len()..].join("-"),
+            )
+        } else if !common.is_empty() && tokens.len() > common.len() {
+            (common.join("-"), tokens[common.len()..].join("-"))
+        } else if !tokens.is_empty() {
+            // 公共前缀吃掉了整个剩余部分：最后一段视为分支/Tag
+            let split = tokens.len().saturating_sub(1);
+            (tokens[..split].join("-"), tokens[split..].join("-"))
+        } else {
+            (String::new(), String::new())
+        };
+
+        asset.package_name = package_name;
+        asset.branch = branch;
+        asset.semver = semver;
+        if !build.is_empty() {
+            // 版号以文件名里的构建号为准；解析不到时保留路径末级目录
+            asset.version = build;
+        }
+    }
+}
+
+/// 解析单个文件名（供单测与调用方复用）：`aseit-magnet-usekit-main-1.0.0-2.tar`
+/// → 包名 `aseit-magnet-usekit`、分支 `main`、semver `1.0.0`、版号 `2`。
+pub fn parse_artifact_name(file_name: &str) -> ArtifactName {
+    let (tokens, semver, build) = split_artifact_tokens(file_name);
+    if tokens.is_empty() {
+        return ArtifactName {
+            semver,
+            build,
+            ..Default::default()
+        };
+    }
+    let split = tokens.len().saturating_sub(1);
+    ArtifactName {
+        package_name: tokens[..split].join("-"),
+        branch: tokens[split..].join("-"),
+        semver,
+        build,
+    }
+}
+
 /// Nexus search/assets 的原始响应
 #[derive(Debug, Deserialize)]
 struct NexusSearchResponse {
@@ -81,6 +233,11 @@ struct NexusRawItem {
     file_size: u64,
     #[serde(default, rename = "lastModified")]
     last_modified: Option<String>,
+    /// Nexus 直接返回的完整下载地址；跨仓库搜索时仓库名未知，必须依赖该字段
+    #[serde(default, rename = "downloadUrl")]
+    download_url: Option<String>,
+    #[serde(default)]
+    repository: Option<String>,
 }
 
 /// 解析一页 search/assets 响应（固定 JSON → 资产列表 + 下一页 token）。
@@ -119,10 +276,14 @@ pub fn parse_search_assets(body: &str) -> Result<(Vec<NexusAsset>, Option<String
         assets.push(NexusAsset {
             file_name: parsed.file_name,
             path: path.to_string(),
-            download_url: String::new(),
+            download_url: item.download_url.unwrap_or_default(),
             size: item.file_size,
             last_modified: item.last_modified.unwrap_or_default(),
             version: parsed.version,
+            package_name: String::new(),
+            branch: String::new(),
+            semver: String::new(),
+            repository: item.repository.unwrap_or_default(),
         });
     }
 
@@ -217,16 +378,19 @@ pub fn build_search_url(
 ) -> Result<String, String> {
     let base = normalize_base_url(base_url)?;
     let repository = repository.trim();
-    if repository.is_empty() {
-        return Err("Nexus 仓库名不能为空，请先配置 Nexus".to_string());
-    }
 
-    let mut url = format!(
-        "{}{}?repository={}",
-        base,
-        NEXUS_SEARCH_ASSETS_PATH,
-        encode_query_value(repository)
-    );
+    // 仓库名为空 = 跨仓库搜索（Nexus 允许省略 repository 参数），
+    // 用 format=raw 把结果收窄到 raw 制品，避免混入 maven/npm 等资产。
+    let mut url = if repository.is_empty() {
+        format!("{}{}?format=raw", base, NEXUS_SEARCH_ASSETS_PATH)
+    } else {
+        format!(
+            "{}{}?repository={}",
+            base,
+            NEXUS_SEARCH_ASSETS_PATH,
+            encode_query_value(repository)
+        )
+    };
 
     let keyword = keyword.trim();
     if !keyword.is_empty() {
@@ -306,14 +470,14 @@ pub fn build_http_client(
     config: &NexusConfig,
     timeout: Duration,
 ) -> Result<reqwest::Client, String> {
-    // 强制使用 rustls + webpki 根：rust-s3 会把 reqwest 的 native-tls 特性一并打开，
-    // 默认后端会走系统信任库；而 macOS 平台校验对超过 825 天的内部证书一律拒绝
-    // （-67901），内部 Nexus 证书常见这种情况。rustls 内置校验不受该平台策略限制。
-    let mut builder = reqwest::Client::builder()
-        .use_rustls_tls()
-        .timeout(timeout);
+    let mut builder = reqwest::Client::builder().timeout(timeout);
 
     if !config.ca_cert_path.trim().is_empty() {
+        // 配置了自定义 CA：强制走 rustls + webpki 内置校验。rust-s3 会打开
+        // reqwest 的 native-tls 特性，而 macOS 平台校验对有效期超过 825 天的
+        // 内部证书一律拒绝（-67901）；rustls 内置校验不受该平台策略限制。
+        builder = builder.use_rustls_tls();
+
         let path = Path::new(config.ca_cert_path.trim());
         let bytes = std::fs::read(path)
             .map_err(|e| format!("读取 Nexus CA 证书失败: {}（{}）", path.display(), e))?;
@@ -343,9 +507,6 @@ pub struct NexusService {
 impl NexusService {
     pub fn new(config: &NexusConfig) -> Result<Self, String> {
         normalize_base_url(&config.base_url)?;
-        if config.repository.trim().is_empty() {
-            return Err("Nexus 仓库名不能为空，请先配置 Nexus".to_string());
-        }
 
         let client = build_http_client(config, Duration::from_secs(NEXUS_REQUEST_TIMEOUT_SECS))?;
 
@@ -416,6 +577,8 @@ impl NexusService {
         .await?;
 
         filter_by_path_prefix(&mut assets, &self.config.path_prefix);
+        // 解析包名/分支/版号（供前端按分支分组与按版号选择）
+        annotate_artifact_names(&mut assets);
 
         Ok(filter_assets(&assets, keyword))
     }
@@ -572,6 +735,15 @@ mod tests {
         assert!(
             assets.iter().any(|asset| asset.version == "45"),
             "应能搜索到版本 45"
+        );
+        assert!(
+            assets.iter().any(|asset| asset.branch == "dev")
+                && assets.iter().any(|asset| asset.branch == "main"),
+            "应能从文件名解析出分支: {:?}",
+            assets
+                .iter()
+                .map(|a| (&a.branch, &a.version))
+                .collect::<Vec<_>>()
         );
     }
 
@@ -813,7 +985,103 @@ mod tests {
             size: 0,
             last_modified: String::new(),
             version: parsed.version,
+            package_name: String::new(),
+            branch: String::new(),
+            semver: String::new(),
+            repository: String::new(),
         }
+    }
+
+    #[test]
+    fn parse_artifact_name_single_file_defaults_last_token_to_branch() {
+        let parsed = parse_artifact_name("aseit-magnet-usekit-main-1.0.0-2.tar");
+        assert_eq!(parsed.package_name, "aseit-magnet-usekit");
+        assert_eq!(parsed.branch, "main");
+        assert_eq!(parsed.semver, "1.0.0");
+        assert_eq!(parsed.build, "2");
+    }
+
+    #[test]
+    fn annotate_artifact_names_groups_branch_and_build() {
+        let mut assets = vec![
+            asset_for("com/aseit/aseit-magnet-usekit-main-1.0.0/2/aseit-magnet-usekit-main-1.0.0-2.tar"),
+            asset_for("com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar"),
+            asset_for("com/aseit/aseit-magnet-usekit-dev-animation-1.0.0/1/aseit-magnet-usekit-dev-animation-1.0.0-1.tar"),
+            asset_for("com/aseit/aseit-magnet-usekit-v2.0.0-1.0.0/1/aseit-magnet-usekit-v2.0.0-1.0.0-1.tar"),
+        ];
+        annotate_artifact_names(&mut assets);
+
+        assert_eq!(assets[0].package_name, "aseit-magnet-usekit");
+        assert_eq!(assets[0].branch, "main");
+        assert_eq!(assets[0].semver, "1.0.0");
+        assert_eq!(assets[0].version, "2", "版号应取文件名里的构建号");
+        assert!(assets
+            .iter()
+            .any(|asset| asset.branch == "dev" && asset.version == "45"));
+        assert!(
+            assets.iter().any(|asset| asset.branch == "dev-animation"),
+            "带连字符的分支不能被拆错: {:?}",
+            assets.iter().map(|a| (&a.branch, &a.version)).collect::<Vec<_>>()
+        );
+        assert!(assets
+            .iter()
+            .any(|asset| asset.branch == "v2.0.0" && asset.version == "1"));
+    }
+
+    #[test]
+    fn annotate_uses_repository_as_package_prefix() {
+        let mut usekit = asset_for(
+            "com/aseit/aseit-magnet-usekit-dev-animation-1.0.0/1/aseit-magnet-usekit-dev-animation-1.0.0-1.tar",
+        );
+        usekit.repository = "aseit-magnet-usekit".to_string();
+        let mut ysos = asset_for(
+            "com/aseit/aseit-magnet-pkg-ysos-dev-0.0.1/15/aseit-magnet-pkg-ysos-dev-0.0.1-15.tar",
+        );
+        ysos.repository = "aseit-magnet-pkg-ysos".to_string();
+
+        let mut assets = vec![usekit, ysos];
+        annotate_artifact_names(&mut assets);
+
+        assert_eq!(assets[0].package_name, "aseit-magnet-usekit");
+        assert_eq!(assets[0].branch, "dev-animation");
+        assert_eq!(assets[0].semver, "1.0.0");
+        assert_eq!(assets[0].version, "1");
+
+        // 混入其它仓库时，仓库名仍能准确拆出包名与分支
+        assert_eq!(assets[1].package_name, "aseit-magnet-pkg-ysos");
+        assert_eq!(assets[1].branch, "dev");
+        assert_eq!(assets[1].semver, "0.0.1");
+        assert_eq!(assets[1].version, "15");
+    }
+
+    #[test]
+    fn build_search_url_without_repository_uses_global_raw_search() {
+        let url = build_search_url("https://nexus.example/", "", "", None).unwrap();
+        assert!(url.contains("/service/rest/v1/search/assets?"));
+        assert!(url.contains("format=raw"));
+        assert!(!url.contains("repository="), "跨仓库搜索不应带 repository: {}", url);
+
+        let with_token = build_search_url("https://nexus.example", "", "", Some("next-1")).unwrap();
+        assert!(with_token.contains("continuationToken=next-1"));
+    }
+
+    #[test]
+    fn parse_search_assets_keeps_download_url_from_nexus() {
+        let body = r#"{
+            "items": [
+                {
+                    "path": "com/aseit/x/45/x-45.tar",
+                    "downloadUrl": "https://nexus.example/repository/repo/com/aseit/x/45/x-45.tar",
+                    "lastModified": "2026-01-01T00:00:00Z"
+                }
+            ]
+        }"#;
+        let (assets, _) = parse_search_assets(body).unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(
+            assets[0].download_url,
+            "https://nexus.example/repository/repo/com/aseit/x/45/x-45.tar"
+        );
     }
 
     /// [T-2-a3] 关键词过滤：忽略大小写与分隔符的归一化子串匹配，双向命中。

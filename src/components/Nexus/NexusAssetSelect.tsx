@@ -6,6 +6,7 @@ import {
   Input,
   message,
   Modal,
+  Select,
   Space,
   Table,
   Tag,
@@ -73,6 +74,7 @@ const NexusAssetSelect: React.FC<Props> = ({
   const { searchNexusAssets, deployNexusAsset } = useDeployStore();
   const [form] = Form.useForm<DeployFormValues>();
   const [keyword, setKeyword] = useState(packageName || "");
+  const [branch, setBranch] = useState<string>("");
   const [assets, setAssets] = useState<NexusAsset[]>([]);
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<NexusAsset>();
@@ -84,10 +86,38 @@ const NexusAssetSelect: React.FC<Props> = ({
 
   // 关键词修改后立即按「忽略大小写 + 忽略分隔符」规则过滤已加载的制品，
   // 无需再次请求 Nexus；规则与后端 filter_assets 完全一致（见 filter.ts）。
-  const displayAssets = useMemo(
+  const keywordAssets = useMemo(
     () => filterNexusAssets(assets, keyword),
     [assets, keyword]
   );
+
+  // 可筛选的分支/Tag 列表（来自解析结果，保持字典序）
+  const branches = useMemo(
+    () =>
+      Array.from(
+        new Set(keywordAssets.map((asset) => asset.branch).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b)),
+    [keywordAssets]
+  );
+
+  // 先按关键词过滤，再按分支筛选；同分支内按版号倒序（2、45 这类构建号按数字比较）
+  const displayAssets = useMemo(() => {
+    const list = branch
+      ? keywordAssets.filter((asset) => asset.branch === branch)
+      : keywordAssets;
+    return [...list].sort(
+      (a, b) =>
+        a.branch.localeCompare(b.branch) ||
+        Number(b.version) - Number(a.version)
+    );
+  }, [keywordAssets, branch]);
+
+  // 关键词变化后，原来选中的分支可能已不在列表里，自动回到「全部分支」
+  useEffect(() => {
+    if (branch && !branches.includes(branch)) {
+      setBranch("");
+    }
+  }, [branches, branch]);
 
   const runSearch = async (activeKeyword: string) => {
     if (!configured) return;
@@ -96,6 +126,7 @@ const NexusAssetSelect: React.FC<Props> = ({
       // 先取回仓库（按路径前缀收窄）内的全部制品，关键词在本地即时过滤，
       // 这样用户手动改关键词时结果立即变化，且过滤规则与后端一致。
       const result = await searchNexusAssets(undefined, nexus);
+      setBranch("");
       setAssets(result);
       setSearched(true);
       if (filterNexusAssets(result, activeKeyword).length === 0) {
@@ -118,6 +149,7 @@ const NexusAssetSelect: React.FC<Props> = ({
     if (!open) return;
     const initialKeyword = packageName || "";
     setKeyword(initialKeyword);
+    setBranch("");
     setSelected(undefined);
     setSearched(false);
     setAssets([]);
@@ -131,7 +163,7 @@ const NexusAssetSelect: React.FC<Props> = ({
   useEffect(() => {
     if (!selected) return;
     form.setFieldsValue({
-      packageName: packageName || "",
+      packageName: packageName || selected.package_name || "",
       version: selected.version,
       description: "",
     });
@@ -172,37 +204,49 @@ const NexusAssetSelect: React.FC<Props> = ({
   const columns: ColumnsType<NexusAsset> = useMemo(
     () => [
       {
-        title: "文件名",
-        dataIndex: "file_name",
-        key: "file_name",
-        width: 280,
-        ellipsis: { showTitle: true },
+        title: "分支/Tag",
+        dataIndex: "branch",
+        key: "branch",
+        width: 130,
+        render: (value: string) =>
+          value ? <Tag color="blue">{value}</Tag> : "-",
       },
       {
-        title: "版本",
+        title: "版号",
         dataIndex: "version",
         key: "version",
-        width: 90,
+        width: 80,
         render: (value: string) => <Tag color="green">{value}</Tag>,
       },
       {
-        title: "相对路径",
-        dataIndex: "path",
-        key: "path",
+        title: "包名",
+        dataIndex: "package_name",
+        key: "package_name",
+        width: 190,
         ellipsis: { showTitle: true },
+        render: (value: string) => value || "-",
+      },
+      {
+        title: "文件名",
+        dataIndex: "file_name",
+        key: "file_name",
+        ellipsis: { showTitle: true },
+        render: (value: string, record) => (
+          <span title={record.path}>{value}</span>
+        ),
       },
       {
         title: "大小",
         dataIndex: "size",
         key: "size",
-        width: 100,
+        width: 90,
         render: (value: number) => formatSize(value),
       },
       {
         title: "更新时间",
         dataIndex: "last_modified",
         key: "last_modified",
-        width: 180,
+        width: 170,
         render: (value: string) => formatTime(value),
       },
       {
@@ -283,6 +327,24 @@ const NexusAssetSelect: React.FC<Props> = ({
                 刷新
               </Button>
             </div>
+            <div className="flex w-full gap-2 items-center">
+              <span className="text-gray-500 text-sm shrink-0">分支/Tag:</span>
+              <Select
+                allowClear
+                className="w-56"
+                value={branch || undefined}
+                placeholder="全部分支"
+                onChange={(value) => setBranch(value || "")}
+                options={branches.map((item) => ({
+                  label: item,
+                  value: item,
+                }))}
+              />
+              <Typography.Text type="secondary" className="text-xs">
+                当前筛选 {displayAssets.length} 个版本（共 {assets.length} 个制品）
+              </Typography.Text>
+            </div>
+
             <Typography.Text type="secondary" className="text-xs">
               匹配规则：忽略大小写与分隔符（- _ . 空格），如 abc-d 可命中
               abcd；当前关键词匹配 {displayAssets.length} / {assets.length}{" "}
@@ -299,7 +361,7 @@ const NexusAssetSelect: React.FC<Props> = ({
               columns={columns}
               dataSource={displayAssets}
               pagination={{ pageSize: 8, showSizeChanger: false }}
-              scroll={{ y: 360 }}
+              scroll={{ x: 1120, y: 360 }}
               locale={{
                 emptyText: !searched
                   ? "点击「搜索」查询 Nexus 版本"
