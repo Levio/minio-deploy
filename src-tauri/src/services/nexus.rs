@@ -460,16 +460,18 @@ pub fn filter_by_path_prefix(assets: &mut Vec<NexusAsset>, path_prefix: &str) {
     assets.retain(|asset| asset.path == prefix || asset.path.starts_with(&with_slash));
 }
 
-/// 归一化搜索文本：统一小写并去掉分隔符（`-`、`_`、`.`、空白）。
+/// 归一化搜索文本：统一小写、去掉分隔符（`-`、`_`、`.`、空白），并忽略 `aseit` 片段。
 ///
-/// 这样 `abc-d` 归一化为 `abcd`，`ABC_D` 归一化为 `abcd`，
-/// 使「忽略大小写与分隔符」的子串匹配成为可能。
+/// 这样 `abc-d` 归一化为 `abcd`，`ABC_D` 归一化为 `abcd`；
+/// `aseit-magnet-usekit` 归一化为 `magnetusekit`，`aseitusekit` 归一化为 `usekit`，
+/// 使用户可以用 `usekit` / `ui` 这类包名主体进行搜索，人工输入带 `aseit` 的短语也能命中。
 pub fn normalize_search_text(value: &str) -> String {
-    value
+    let normalized: String = value
         .chars()
         .flat_map(|ch| ch.to_lowercase())
         .filter(|ch| !ch.is_whitespace() && !matches!(*ch, '-' | '_' | '.'))
-        .collect()
+        .collect();
+    normalized.replace("aseit", "")
 }
 
 /// 判断单个资产是否命中关键词：对路径、文件名、版本号做归一化子串匹配。
@@ -1196,5 +1198,31 @@ mod tests {
             ),
             Some("7".to_string())
         );
+    }
+
+    /// 搜索忽略 `aseit` 片段：默认关键词 usekit / ui 可命中 aseit-magnet-* 制品，
+    /// 人工输入 aseitusekit / aseit-ui 也能命中。
+    #[test]
+    fn keyword_ignores_aseit_segment() {
+        assert_eq!(
+            normalize_search_text("aseit-magnet-usekit"),
+            "magnetusekit"
+        );
+        assert_eq!(normalize_search_text("aseitusekit"), "usekit");
+        assert_eq!(normalize_search_text("aseit-ui"), "ui");
+
+        let usekit = asset_for(
+            "com/aseit/aseit-magnet-usekit-dev-1.0.0/45/aseit-magnet-usekit-dev-1.0.0-45.tar",
+        );
+        assert!(asset_matches_keyword(&usekit, "usekit"));
+        assert!(asset_matches_keyword(&usekit, "aseitusekit"));
+        assert!(asset_matches_keyword(&usekit, "aseit-magnet-usekit"));
+
+        let ui = asset_for(
+            "com/aseit/aseit-magnet-ui-dev-1.0.0/5/aseit-magnet-ui-dev-1.0.0-5.tar",
+        );
+        assert!(asset_matches_keyword(&ui, "ui"));
+        assert!(asset_matches_keyword(&ui, "aseit-ui"));
+        assert!(!asset_matches_keyword(&ui, "zzz"));
     }
 }

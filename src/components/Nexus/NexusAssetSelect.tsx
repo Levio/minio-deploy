@@ -19,7 +19,10 @@ import { useDeployStore } from "@/store/deployStore";
 import type { AppConfig, EnvironmentConfig } from "@/types/config";
 import type { NexusAsset } from "@/types/nexus";
 import { isNexusConfigured } from "@/components/Nexus/NexusConfigForm";
-import { filterNexusAssets } from "@/components/Nexus/filter";
+import {
+  defaultNexusKeyword,
+  filterNexusAssets,
+} from "@/components/Nexus/filter";
 
 interface Props {
   open: boolean;
@@ -73,7 +76,7 @@ const NexusAssetSelect: React.FC<Props> = ({
 }) => {
   const { searchNexusAssets, deployNexusAsset } = useDeployStore();
   const [form] = Form.useForm<DeployFormValues>();
-  const [keyword, setKeyword] = useState(packageName || "");
+  const [keyword, setKeyword] = useState(defaultNexusKeyword(packageName || ""));
   const [branch, setBranch] = useState<string>("");
   const [assets, setAssets] = useState<NexusAsset[]>([]);
   const [searching, setSearching] = useState(false);
@@ -147,7 +150,8 @@ const NexusAssetSelect: React.FC<Props> = ({
 
   useEffect(() => {
     if (!open) return;
-    const initialKeyword = packageName || "";
+    // 默认关键词去掉 aseit 前缀：aseitusekit → usekit、aseitui → ui
+    const initialKeyword = defaultNexusKeyword(packageName || "");
     setKeyword(initialKeyword);
     setBranch("");
     setSelected(undefined);
@@ -308,7 +312,7 @@ const NexusAssetSelect: React.FC<Props> = ({
           <>
             <div className="flex w-full gap-2 items-center">
               <Input
-                placeholder="按关键词过滤，默认当前功能包 key"
+                placeholder="按关键词过滤，默认当前功能包 key 去掉 aseit 前缀（如 aseitusekit → usekit）"
                 value={keyword}
                 allowClear
                 onChange={(event) => setKeyword(event.target.value)}

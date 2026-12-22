@@ -1,13 +1,24 @@
 import type { NexusAsset } from "@/types/nexus";
 
 /**
- * 归一化搜索文本：统一小写并去掉分隔符（`-`、`_`、`.`）与空白。
+ * 归一化搜索文本：统一小写、去掉分隔符（`-`、`_`、`.`）与空白，并忽略 `aseit` 片段。
  *
  * 与后端 `services/nexus.rs` 中的 `normalize_search_text` 规则保持一致，
  * 保证「搜索框即时过滤」与「Nexus 搜索命令过滤」得到相同结果。
+ * 例：`aseit-magnet-usekit` → `magnetusekit`；`aseitusekit` → `usekit`；`aseit-ui` → `ui`。
  */
 export const normalizeNexusKeyword = (value: string): string =>
-  (value || "").toLowerCase().replace(/[\s\-_.]/g, "");
+  (value || "")
+    .toLowerCase()
+    .replace(/[\s\-_.]/g, "")
+    .replace(/aseit/g, "");
+
+/**
+ * 从功能包 key 推导搜索框默认关键词：去掉开头的 `aseit`（不区分大小写）。
+ * 例：`aseitusekit` → `usekit`，`aseitui` → `ui`。
+ */
+export const defaultNexusKeyword = (packageName: string): string =>
+  (packageName || "").trim().replace(/^aseit(?:[-_.\s]+)?/i, "");
 
 /**
  * 判断单个制品是否命中关键词：路径、文件名、版本号任一归一化后包含关键词即命中。

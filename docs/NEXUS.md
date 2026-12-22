@@ -63,7 +63,8 @@ Nexus 未配置」状态标签）。弹窗内表单字段如下：
      `请先配置 Nexus（在环境列表页点击「Nexus 配置」）`，
      抽屉内同时显示黄色提示条：`请先配置 Nexus 后，才能从 Nexus 选择版本部署`。
 3. 弹窗内输入关键词后「搜索」/「刷新」：
-   - 关键词默认填当前功能包 key（可修改；清空表示不限制关键词）
+   - 关键词默认填当前功能包 key 去掉开头 `aseit` 后的部分（如 `aseitusekit` → `usekit`、
+     `aseitui` → `ui`）；可修改；清空表示不限制关键词
    - 列表先按 **分支/Tag** 筛选（下拉），再按 **版号**（构建号）选择；同分支内版号倒序
    - 每行展示：分支/Tag、版号、包名、文件名、大小、更新时间；文件名悬停可看完整路径
 4. 选中一行，点击确认，进入确认弹窗：
@@ -133,8 +134,9 @@ Jenkins 制品按 `<包名>-<分支/Tag>-<semver>-<版号>.tar` 命名，例如�
   跨仓库结果过多时建议填写仓库名。
 - 下载地址优先取响应里的 `downloadUrl`，仓库名留空也能正常下载。
 - 过滤：先按「路径前缀」过滤，再解析文件名（包名/分支/版号），最后在本地按关键词匹配。
-  关键词匹配不区分大小写，且忽略 `-`、`_`、`.`、空白等分隔符（例如 `abc-d` 能命中
-  `abcd`，反之亦然）。
+  关键词匹配不区分大小写，忽略 `-`、`_`、`.`、空白等分隔符，并忽略 `aseit` 片段
+  （例如 `abc-d` 能命中 `abcd`、`aseitusekit` 能命中 `aseit-magnet-usekit`、
+  `aseit-ui` 能命中 `aseit-magnet-ui`）。
 - 列表只保留 `.tar` / `.tar.gz` / `.tgz` / `.zip` 制品，自动过滤 `.md5`、`.sha1` 等旁文件。
 - Nexus raw 仓库的 `search/assets` 响应不返回 `fileSize`，列表大小列显示 `-`；
   部署时以实际下载/打包后的文件大小写入版本记录。
@@ -151,10 +153,12 @@ Jenkins 制品按 `<包名>-<分支/Tag>-<semver>-<版号>.tar` 命名，例如�
 | --- | --- | --- |
 | `abc-d` | `com/aseit/abcd/1/x.zip` | 查询归一化为 `abcd`，命中 |
 | `ABCD` | `com/aseit/abc-d/1/x.zip` | 大小写 + 分隔符同时忽略 |
-| `aseitMAGNET` | `aseit-magnet-usekit-dev-1.0.0` | 归一化为 `aseitmagnet`，命中 |
+| `aseitMAGNET` | `aseit-magnet-usekit-dev-1.0.0` | 归一化为 `magnet`，命中 |
+| `aseitusekit` | `aseit-magnet-usekit-dev-1.0.0` | 忽略 `aseit` 片段后为 `usekit`，命中 |
+| `aseit-ui` | `aseit-magnet-ui-dev-1.0.0` | 忽略 `aseit` 后为 `ui`，命中 |
 | `not-exist` | （空结果） | 无子串匹配时返回空列表 |
 
-关键词默认填当前功能包 key，可在搜索框内直接修改：修改后立即按同一规则过滤已加载的
+关键词默认填当前功能包 key 去掉开头 `aseit` 后的部分（如 `aseitusekit` → `usekit`），可在搜索框内直接修改：修改后立即按同一规则过滤已加载的
 制品列表，无需重新请求 Nexus；清空关键词表示不限制关键词，只按路径前缀展示。
 
 ## 6. 失败时的提示与状态恢复
